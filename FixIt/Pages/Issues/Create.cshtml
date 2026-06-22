@@ -263,11 +263,8 @@
                 <input asp-for="Input.Longitude" id="longitude" type="hidden" />
 
                 @* ---------- Submit row ---------- *@
+                @* Anonymity is controlled solely by the account privacy setting (Settings > Privacy). *@
                 <div class="report__submit">
-                    <label class="anon">
-                        <input asp-for="Input.IsAnonymous" type="checkbox" />
-                        <span>@Localizer["ReportAnonymouslyLabel"]</span>
-                    </label>
                     <button type="submit" class="nav-report-btn" id="baseSubmitBtn">
                         <i class="bi bi-send-plus"></i>
                         <span>@Localizer["SubmitReport"]</span>

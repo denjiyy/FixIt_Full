@@ -157,8 +157,7 @@ public class ApiService : IApiService
                 latitude = request.Latitude,
                 cityId = string.IsNullOrWhiteSpace(request.CityId) ? AppConstants.DefaultCityId : request.CityId,
                 address = request.Address,
-                tagsJson = string.Empty,
-                isAnonymous = false
+                tagsJson = string.Empty
             }, _jsonOptions, ct);
 
             if (!jsonResponse.IsSuccessStatusCode)

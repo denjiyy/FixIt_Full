@@ -41,7 +41,7 @@ public class ApplicationUser : MongoUser
     /// <summary>
     /// Whether user can post anonymously
     /// </summary>
-    public bool AnonymousReportingEnabled { get; set; } = true;
+    public bool AnonymousReportingEnabled { get; set; } = false;
 
     /// <summary>
     /// The user's role in the system

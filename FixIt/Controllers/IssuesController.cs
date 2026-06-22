@@ -8,7 +8,6 @@ using FixIt.Models.Users;
 using FixIt.ViewModels;
 using FixIt.ViewModels.Issues;
 using FixIt.Services.AI;
-using FixIt.Data.Repository.Contracts;
 using Microsoft.AspNetCore.Identity;
 
 namespace FixIt.Controllers;
@@ -25,7 +24,6 @@ public class IssuesController : ControllerBase
     private readonly ICommentService _commentService;
     private readonly IIssueAnalysisService _analysisService;
     private readonly IMediaService _mediaService;
-    private readonly IRepository<ApplicationUser> _userRepo;
     private readonly ILogger<IssuesController> _logger;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly IAuditService _auditService;
@@ -35,7 +33,6 @@ public class IssuesController : ControllerBase
         ICommentService commentService,
         IIssueAnalysisService analysisService,
         IMediaService mediaService,
-        IRepository<ApplicationUser> userRepo,
         ILogger<IssuesController> logger,
         UserManager<ApplicationUser> userManager,
         IAuditService auditService)
@@ -44,7 +41,6 @@ public class IssuesController : ControllerBase
         _commentService = commentService;
         _analysisService = analysisService;
         _mediaService = mediaService;
-        _userRepo = userRepo;
         _logger = logger;
         _userManager = userManager;
         _auditService = auditService;
@@ -88,13 +84,15 @@ public class IssuesController : ControllerBase
                 }
             }
 
-            // Check if anonymous posting is enabled when requesting anonymous post
-            if (request.IsAnonymous)
+            // Anonymity is governed solely by the user's account privacy setting,
+            // not a per-report flag (mirrors comment and hazard reporting).
+            var user = await _userManager.GetUserAsync(User);
+            if (user == null)
             {
-                var user = await _userRepo.GetByIdAsync(userId);
-                if (user == null || !user.AnonymousReportingEnabled)
-                    return BadRequest(ApiResponse<object>.CreateError("Anonymous posting is not enabled for your account. Please enable it in privacy settings first."));
+                return Unauthorized(ApiResponse<object>.CreateError(HttpErrorMessages.UserIdentityNotFound));
             }
+
+            bool isAnonymous = user.AnonymousReportingEnabled;
 
             var reporter = new UserSummary
             {
@@ -111,7 +109,7 @@ public class IssuesController : ControllerBase
                 request.CityId,
                 reporter,
                 tagNames,
-                request.IsAnonymous,
+                isAnonymous,
                 request.Priority,
                 request.Category,
                 request.Department,
@@ -119,9 +117,9 @@ public class IssuesController : ControllerBase
             );
 
             _logger.LogInformation(
-                request.IsAnonymous 
-                    ? "Anonymous issue created: {IssueId}" 
-                    : "Issue created: {IssueId} by user {UserId}", 
+                isAnonymous
+                    ? "Anonymous issue created: {IssueId}"
+                    : "Issue created: {IssueId} by user {UserId}",
                 issue.Id, userId);
 
             return CreatedAtAction(

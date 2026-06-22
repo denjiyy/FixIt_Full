@@ -39,11 +39,6 @@ public class CreateIssueRequest
 
     [StringLength(120, ErrorMessage = "Department must not exceed 120 characters")]
     public string? Department { get; set; }
-
-    /// <summary>
-    /// Whether to post the issue anonymously
-    /// </summary>
-    public bool IsAnonymous { get; set; } = false;
 }
 
 /// <summary>

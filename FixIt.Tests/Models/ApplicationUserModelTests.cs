@@ -84,13 +84,13 @@ public class ApplicationUserModelTests
     }
 
     [Fact]
-    public void ApplicationUser_AnonymousReportingEnabled_DefaultIsTrue()
+    public void ApplicationUser_AnonymousReportingEnabled_DefaultIsFalse()
     {
         // Arrange & Act
         var user = new ApplicationUser();
 
         // Assert
-        Assert.True(user.AnonymousReportingEnabled);
+        Assert.False(user.AnonymousReportingEnabled);
     }
 
     [Fact]

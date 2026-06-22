@@ -778,6 +778,5 @@
   <data name="SelectCategoryOption" xml:space="preserve"><value>Select category</value></data>
   <data name="SelectSeverityOption" xml:space="preserve"><value>Select severity</value></data>
   <data name="SuggestedDepartmentPlaceholder" xml:space="preserve"><value>Suggested municipal department</value></data>
-  <data name="ReportAnonymouslyLabel" xml:space="preserve"><value>Report anonymously</value></data>
   <data name="DepartmentLabel" xml:space="preserve"><value>Department</value></data>
 </root>

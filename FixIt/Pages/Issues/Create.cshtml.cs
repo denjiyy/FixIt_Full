@@ -76,9 +76,6 @@ public class CreateIssueModel : PageModel
         [StringLength(120, ErrorMessage = "Department must not exceed 120 characters")]
         public string? Department { get; set; }
 
-        /// <summary>Opt-in per-report anonymity (OR-ed with the user's privacy setting).</summary>
-        public bool IsAnonymous { get; set; }
-
         public List<IFormFile>? Photos { get; set; }
     }
 
@@ -133,9 +130,9 @@ public class CreateIssueModel : PageModel
                 DisplayName = userName ?? "Anonymous"
             };
 
-            // Anonymity: opt-in per report, or forced on by the user's privacy settings.
+            // Anonymity is governed solely by the user's account privacy setting.
             var user = await _userManager.GetUserAsync(User);
-            bool isAnonymous = Input.IsAnonymous || (user?.AnonymousReportingEnabled ?? false);
+            bool isAnonymous = user?.AnonymousReportingEnabled ?? false;
 
             // Create the issue
             var tagNames = !string.IsNullOrWhiteSpace(Input.TagNames)
