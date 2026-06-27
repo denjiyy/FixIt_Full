@@ -20,6 +20,7 @@ namespace FixIt.Tests.Integration;
 /// Wiring proper Bearer auth for /api/* is a Phase 3 item; the regression we
 /// care about here is upstream of it.
 /// </summary>
+[Collection(IntegrationCollection.Name)]
 public class AdminLoginIntegrationTests : IClassFixture<IntegrationTestFixture>
 {
     private readonly IntegrationTestFixture _fixture;

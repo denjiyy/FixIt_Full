@@ -12,6 +12,7 @@ namespace FixIt.Tests.Data.Migrations;
 /// including the adversarial case of a real user who shares the display name but has
 /// a normal (non-DiceBear) avatar. Also covers idempotency and the production gate.
 /// </summary>
+[Collection(FixIt.Tests.Integration.IntegrationCollection.Name)]
 public class RemoveSeededDemoIssuesMigrationTests : IAsyncLifetime
 {
     private MongoDbContainer? _mongo;

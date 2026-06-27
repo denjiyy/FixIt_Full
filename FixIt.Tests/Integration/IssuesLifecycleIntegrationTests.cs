@@ -12,6 +12,7 @@ namespace FixIt.Tests.Integration;
 /// Exercises routing, model binding/validation, DI, the services, and JSON
 /// serialization together — the layers unit tests stub out.
 /// </summary>
+[Collection(IntegrationCollection.Name)]
 public class IssuesLifecycleIntegrationTests : IClassFixture<IntegrationTestFixture>
 {
     private readonly IntegrationTestFixture _fixture;

@@ -16,6 +16,7 @@ namespace FixIt.Tests.Integration;
 /// the nearby keyword match comes back while the far-away and unrelated ones don't.
 /// Exercises routing, DI, the service, and JSON serialization together.
 /// </summary>
+[Collection(IntegrationCollection.Name)]
 public class DuplicateCheckIntegrationTests : IClassFixture<IntegrationTestFixture>
 {
     private readonly IntegrationTestFixture _fixture;
