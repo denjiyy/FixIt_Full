@@ -16,6 +16,7 @@ namespace FixIt.Tests.Integration;
 /// This exercises the real path: cookie login via the Razor login page →
 /// authenticated GET against an [ApiAuthorize] endpoint.
 /// </summary>
+[Collection(IntegrationCollection.Name)]
 public class CookieApiAuthIntegrationTests : IClassFixture<IntegrationTestFixture>
 {
     private readonly IntegrationTestFixture _fixture;

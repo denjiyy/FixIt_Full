@@ -14,6 +14,7 @@ namespace FixIt.Tests.Integration;
 /// being wired) is accepted by the ConfirmEmail page and flips the account to
 /// confirmed. Also covers the tampered-token rejection path.
 /// </summary>
+[Collection(IntegrationCollection.Name)]
 public class EmailConfirmationIntegrationTests : IClassFixture<IntegrationTestFixture>
 {
     private readonly IntegrationTestFixture _fixture;

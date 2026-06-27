@@ -14,6 +14,7 @@ namespace FixIt.Tests.Integration;
 /// web↔mobile contract guard. Each test isolates itself with a fresh (GUID)
 /// city id and freshly provisioned users so they don't cross-contaminate.
 /// </summary>
+[Collection(IntegrationCollection.Name)]
 public class SafetyHazardIntegrationTests : IClassFixture<IntegrationTestFixture>
 {
     private readonly IntegrationTestFixture _fixture;
