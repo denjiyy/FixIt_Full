@@ -630,7 +630,6 @@
 
                 if (!response.ok) {
                     updateLiveRegion(messages.geocodingError);
-                    updateLocationField('', false);
                     return;
                 }
 
@@ -644,7 +643,12 @@
                 updateLiveRegion(messages.geocodingError);
                 notify(messages.geocodingError, 'warning');
             } finally {
-                updateLocationField(addressInput.value || '', false);
+                // Never let the "resolving" placeholder survive as a real value,
+                // and never clobber an address the user typed themselves.
+                if (addressInput.value === messages.resolvingAddress) {
+                    addressInput.value = '';
+                }
+                addressInput.classList.remove('is-loading');
             }
         }
 

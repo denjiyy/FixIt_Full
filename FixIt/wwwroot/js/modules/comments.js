@@ -10,7 +10,6 @@ const Comments = (() => {
     const currentUserId = root?.dataset.currentUser || '';
     const messages = {
         deleteConfirm: root?.dataset.deleteCommentConfirm || 'Delete this comment?',
-        deleteOwnOnly: root?.dataset.deleteOwnOnly || 'You can only delete your own comments.',
         deleteFailed: root?.dataset.deleteCommentFailed || 'Failed to delete comment.',
         deleteError: root?.dataset.deleteCommentError || 'An error occurred while deleting the comment.',
         signInLike: root?.dataset.signInLike || 'Please sign in to like comments.',
@@ -52,11 +51,10 @@ const Comments = (() => {
         }
     }
 
-    async function deleteComment(commentId, authorId, triggerButton = null) {
-        if (!currentUserId || currentUserId !== authorId) {
-            notify(messages.deleteOwnOnly, 'warning');
-            return;
-        }
+    // The delete button is only rendered for users allowed to delete the
+    // comment (author or admin); the API re-checks permission server-side.
+    async function deleteComment(commentId, triggerButton = null) {
+        if (!currentUserId) return;
 
         if (!window.confirm(messages.deleteConfirm)) return;
 
@@ -171,7 +169,7 @@ const Comments = (() => {
         document.querySelectorAll('.comment-delete-btn').forEach((button) => {
             button.addEventListener('click', (event) => {
                 event.preventDefault();
-                deleteComment(button.dataset.commentId, button.dataset.authorId, button);
+                deleteComment(button.dataset.commentId, button);
             });
         });
 

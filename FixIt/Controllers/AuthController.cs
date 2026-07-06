@@ -607,7 +607,7 @@ public class AuthController : ControllerBase
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status401Unauthorized)]
     public IActionResult LinkProvider(string provider, [FromQuery] bool mobile = false)
     {
-        if (!User.Identity?.IsAuthenticated ?? false)
+        if (User.Identity?.IsAuthenticated != true)
         {
             return Unauthorized(ApiResponse<object>.CreateError("User must be authenticated"));
         }

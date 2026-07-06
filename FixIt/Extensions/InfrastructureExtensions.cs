@@ -155,8 +155,13 @@ public static class InfrastructureExtensions
         {
             options.AddPolicy("health-cache", b => b.Expire(TimeSpan.FromSeconds(30)).SetVaryByRouteValue("controller"));
             options.AddPolicy("location-cache", b => b.Expire(TimeSpan.FromMinutes(5)).SetVaryByRouteValue("controller"));
-            options.AddPolicy("tag-cache", b => b.Expire(TimeSpan.FromMinutes(10)).SetVaryByRouteValue("controller"));
+            // Popular tags change only when issues are created; vary by the
+            // requested page size so different limits don't collide.
+            options.AddPolicy("tag-cache", b => b.Expire(TimeSpan.FromMinutes(10)).SetVaryByQuery("limit"));
             options.AddPolicy("issue-summary-cache", b => b.Expire(TimeSpan.FromMinutes(2)).SetVaryByRouteValue("id"));
+            // Leaderboards regenerate on a schedule; a short shared cache
+            // absorbs read bursts from the public page and mobile clients.
+            options.AddPolicy("leaderboard-cache", b => b.Expire(TimeSpan.FromSeconds(60)).SetVaryByQuery("period", "take"));
         });
 
         services.AddMemoryCache(options =>

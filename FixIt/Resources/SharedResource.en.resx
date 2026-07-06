@@ -563,6 +563,7 @@
   <data name="BreadcrumbLabel" xml:space="preserve"><value>Breadcrumb</value></data>
   <data name="CreateTitleValidation" xml:space="preserve"><value>Add a clear title with at least 3 characters.</value></data>
   <data name="CreatedAtLabel" xml:space="preserve"><value>Reported</value></data>
+  <data name="DeleteComment" xml:space="preserve"><value>Delete comment</value></data>
   <data name="DeleteCommentConfirm" xml:space="preserve"><value>Delete this comment?</value></data>
   <data name="DeleteCommentError" xml:space="preserve"><value>Something went wrong while deleting the comment.</value></data>
   <data name="DeleteCommentFailed" xml:space="preserve"><value>We couldn't delete that comment right now.</value></data>

@@ -29,7 +29,7 @@
     };
     string ReporterName(Issue it) => it.IsAnonymous
         ? Localizer["AnonymousReporter"].Value
-        : (string.IsNullOrWhiteSpace(it.Reporter?.DisplayName) ? Localizer["CommunityMember"].Value : it.Reporter!.DisplayName);
+        : FixIt.ViewModels.ReporterDisplay.Clean(it.Reporter?.DisplayName, Localizer["CommunityMember"].Value);
     string InitialOf(Issue it)
     {
         if (it.IsAnonymous) { return "?"; }

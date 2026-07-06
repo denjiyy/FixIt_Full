@@ -31,26 +31,30 @@ public class HeatmapService : IHeatmapService
         var fromDateTime = fromDate ?? DateTime.UtcNow.AddDays(-30);
         var toDateTime = toDate ?? DateTime.UtcNow;
 
-        // Use CountAsync for simple counts instead of loading all issues
-        var totalIssuesCount = await _issueRepo.CountAsync(i => i.CityId == cityId);
-        var resolvedIssuesCount = await _issueRepo.CountAsync(i => 
-            i.CityId == cityId && i.Status == IssueStatus.Fixed);
-        var openIssuesCount = await _issueRepo.CountAsync(i => 
-            i.CityId == cityId && i.Status != IssueStatus.Fixed && i.Status != IssueStatus.Rejected);
+        // Use CountAsync for simple counts instead of loading all issues.
+        // Soft-deleted issues are excluded everywhere, matching IssueService.
+        var totalIssuesCount = await _issueRepo.CountAsync(i => i.CityId == cityId && !i.IsDeleted);
+        var resolvedIssuesCount = await _issueRepo.CountAsync(i =>
+            i.CityId == cityId && !i.IsDeleted && i.Status == IssueStatus.Fixed);
+        var openIssuesCount = await _issueRepo.CountAsync(i =>
+            i.CityId == cityId && !i.IsDeleted && i.Status != IssueStatus.Fixed && i.Status != IssueStatus.Rejected);
 
         // Load issues only for aggregation (grouping, hotspots, trends)
-        var recentIssues = await _issueRepo.FindAsync(i => 
-            i.CityId == cityId && 
-            i.CreatedAt >= fromDateTime && 
+        var recentIssues = await _issueRepo.FindAsync(i =>
+            i.CityId == cityId &&
+            !i.IsDeleted &&
+            i.CreatedAt >= fromDateTime &&
             i.CreatedAt <= toDateTime);
-        var allIssues = await _issueRepo.FindAsync(i => i.CityId == cityId);
+        var allIssues = await _issueRepo.FindAsync(i => i.CityId == cityId && !i.IsDeleted);
         
         var recentIssuesList = recentIssues.ToList();
         var allIssuesList = allIssues.ToList();
 
         var statusDict = GetIssuesByStatusFromList(allIssuesList);
         var priorityDict = GetIssuesByPriorityFromList(allIssuesList);
-        var tagsDict = await GetIssuesByTag(cityId);
+        // Reuse the already-loaded city issues; re-querying here doubled the
+        // collection scans per heatmap render.
+        var tagsDict = await CountIssuesByTagAsync(allIssuesList);
 
         var data = new HeatmapData
         {
@@ -106,20 +110,23 @@ public class HeatmapService : IHeatmapService
 
     public async Task<List<HeatmapLocationPoint>> GetIssueHotspots(string cityId, int limit = 100)
     {
-        var issues = await _issueRepo.FindAsync(i => i.CityId == cityId);
+        var issues = await _issueRepo.FindAsync(i => i.CityId == cityId && !i.IsDeleted);
         return await GetIssueHotspots(cityId, issues.ToList(), limit);
     }
 
-
-
     public async Task<Dictionary<string, int>> GetIssuesByTag(string cityId)
     {
-        var issues = await _issueRepo.FindAsync(i => i.CityId == cityId);
+        var issues = await _issueRepo.FindAsync(i => i.CityId == cityId && !i.IsDeleted);
+        return await CountIssuesByTagAsync(issues.ToList());
+    }
+
+    private async Task<Dictionary<string, int>> CountIssuesByTagAsync(List<Issue> issues)
+    {
         var allTags = await _tagRepo.FindAsync(_ => true);
-        
+
         var tagCounts = new Dictionary<string, int>();
         var tagIdToNameMap = allTags.ToDictionary(t => t.Id, t => t.Name);
-        
+
         // Count issues by individual tags
         foreach (var issue in issues)
         {
@@ -127,15 +134,12 @@ public class HeatmapService : IHeatmapService
             {
                 foreach (var tagId in issue.TagIds)
                 {
-                    var tagName = tagIdToNameMap.ContainsKey(tagId) ? tagIdToNameMap[tagId] : $"Tag_{tagId}";
-                    if (tagCounts.ContainsKey(tagName))
-                        tagCounts[tagName]++;
-                    else
-                        tagCounts[tagName] = 1;
+                    var tagName = tagIdToNameMap.TryGetValue(tagId, out var name) ? name : $"Tag_{tagId}";
+                    tagCounts[tagName] = tagCounts.TryGetValue(tagName, out var count) ? count + 1 : 1;
                 }
             }
         }
-        
+
         // If no tagged issues, return count of untagged issues
         if (tagCounts.Count == 0)
         {
@@ -145,7 +149,7 @@ public class HeatmapService : IHeatmapService
                 tagCounts["Untagged"] = untaggedCount;
             }
         }
-        
+
         return tagCounts;
     }
 

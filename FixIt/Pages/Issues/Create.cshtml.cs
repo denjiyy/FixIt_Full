@@ -8,6 +8,7 @@ using FixIt.Services.Contracts;
 using FixIt.Data.Repository.Contracts;
 using FixIt.Models.Locations;
 using FixIt.Models.Common;
+using FixIt.ViewModels;
 using FixIt.Models.Users;
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
@@ -124,15 +125,19 @@ public class CreateIssueModel : PageModel
                 return Page();
             }
 
-            var reporter = new UserSummary
-            {
-                Id = userId,
-                DisplayName = userName ?? "Anonymous"
-            };
-
             // Anonymity is governed solely by the user's account privacy setting.
             var user = await _userManager.GetUserAsync(User);
             bool isAnonymous = user?.AnonymousReportingEnabled ?? false;
+
+            // Prefer the account's display name; the Name claim is the
+            // username, which for email-registered accounts IS the email and
+            // must not become the public reporter label.
+            var reporter = new UserSummary
+            {
+                Id = userId,
+                DisplayName = ReporterDisplay.Clean(
+                    string.IsNullOrWhiteSpace(user?.DisplayName) ? userName : user.DisplayName)
+            };
 
             // Create the issue
             var tagNames = !string.IsNullOrWhiteSpace(Input.TagNames)

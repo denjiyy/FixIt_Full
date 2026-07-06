@@ -166,8 +166,31 @@ public class TagServiceTests
             new Tag { Id = "tag3", Name = "traffic-light", UsageCount = 75, IsApproved = true, CreatedAt = DateTime.UtcNow }
         };
 
-        _tagRepoMock.Setup(r => r.FindAsync(It.IsAny<Expression<Func<Tag, bool>>>()))
-            .ReturnsAsync(tags);
+        _tagRepoMock
+            .Setup(r => r.QueryAsync(
+                It.IsAny<Expression<Func<Tag, bool>>>(),
+                It.IsAny<int>(),
+                It.IsAny<int>(),
+                It.IsAny<IReadOnlyList<SortKey<Tag>>>()))
+            .ReturnsAsync((Expression<Func<Tag, bool>> filter, int skip, int limit, IReadOnlyList<SortKey<Tag>> sortKeys) =>
+            {
+                IEnumerable<Tag> filtered = tags.Where(filter.Compile());
+                IOrderedEnumerable<Tag>? ordered = null;
+                foreach (var key in sortKeys)
+                {
+                    var selector = key.KeySelector.Compile();
+                    ordered = ordered == null
+                        ? (key.Descending ? filtered.OrderByDescending(selector) : filtered.OrderBy(selector))
+                        : (key.Descending ? ordered.ThenByDescending(selector) : ordered.ThenBy(selector));
+                }
+                filtered = ordered ?? filtered;
+
+                return new PagedResult<Tag>
+                {
+                    Items = filtered.Skip(skip).Take(limit).ToList(),
+                    Total = tags.Count(filter.Compile())
+                };
+            });
 
         // Act
         var result = await _tagService.GetPopularTagsAsync();

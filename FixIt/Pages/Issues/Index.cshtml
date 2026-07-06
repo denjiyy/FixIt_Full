@@ -336,7 +336,7 @@
                 {
                     <span class="issues-active-filters__chip">
                         <i class="bi bi-diagram-3"></i>
-                        @Model.SelectedCategory
+                        @FixIt.ViewModels.EnumDisplay.Humanize(Model.SelectedCategory)
                     </span>
                 }
                 @if (Model.SelectedFromUtc.HasValue || Model.SelectedToUtc.HasValue)

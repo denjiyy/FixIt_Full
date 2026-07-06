@@ -90,7 +90,8 @@ public class IssueService : IIssueService
             UpdatedAt = DateTime.UtcNow,
             LastActivityAt = DateTime.UtcNow,
             Upvotes = 1, // Creator's initial upvote
-            Downvotes = 0
+            Downvotes = 0,
+            Score = 1
         };
 
         // Handle tags if provided
@@ -115,15 +116,22 @@ public class IssueService : IIssueService
                     {
                         Name = normalized,
                         IsApproved = true,
-                        UsageCount = 0,
+                        UsageCount = 1,
                         CreatedAt = DateTime.UtcNow,
                         UpdatedAt = DateTime.UtcNow
                     });
-                }
 
-                if (tag != null)
+                    if (tag != null)
+                    {
+                        issue.TagIds.Add(tag.Id);
+                    }
+                }
+                else if (issue.TagIds.Add(tag.Id))
                 {
-                    issue.TagIds.Add(tag.Id);
+                    // Keep the popularity counter in sync; "popular tags" sorts on it.
+                    tag.UsageCount++;
+                    tag.UpdatedAt = DateTime.UtcNow;
+                    await _tagRepo.ReplaceAsync(tag.Id, tag);
                 }
             }
         }
@@ -239,14 +247,16 @@ public class IssueService : IIssueService
             return await _issueRepo.QueryAsync(
                 i => i.CityId == cityId && i.Status == status.Value && !i.IsDeleted,
                 skip,
-                pageSize
+                pageSize,
+                GetSortKeys(IssueSortOption.Newest)
             );
         }
 
         return await _issueRepo.QueryAsync(
             i => i.CityId == cityId && !i.IsDeleted,
             skip,
-            pageSize
+            pageSize,
+            GetSortKeys(IssueSortOption.Newest)
         );
     }
 
@@ -306,18 +316,19 @@ public class IssueService : IIssueService
             combinedFilter = System.Linq.Expressions.Expression.Lambda<System.Func<Issue, bool>>(combined, parameter);
         }
 
-        return await _issueRepo.QueryAsync(combinedFilter, skip, pageSize);
+        return await _issueRepo.QueryAsync(combinedFilter, skip, pageSize, GetSortKeys(IssueSortOption.Newest));
     }
 
     public async Task<PagedResult<Issue>> GetUserIssuesAsync(string userId, int page = 1, int pageSize = 20)
     {
         ValidatePagination(ref page, ref pageSize);
         var skip = (page - 1) * pageSize;
-        
+
         return await _issueRepo.QueryAsync(
             i => i.Reporter.Id == userId && !i.IsDeleted,
             skip,
-            pageSize
+            pageSize,
+            GetSortKeys(IssueSortOption.Newest)
         );
     }
 
@@ -424,6 +435,7 @@ public class IssueService : IIssueService
         else
             issue.Downvotes++;
 
+        issue.Score = issue.Upvotes - issue.Downvotes;
         issue.LastActivityAt = DateTime.UtcNow;
         await _issueRepo.ReplaceAsync(issueId, issue);
 
@@ -436,8 +448,10 @@ public class IssueService : IIssueService
             CreatedAt = DateTime.UtcNow
         });
 
-        // Award reputation points to the issue reporter when they receive an upvote
-        if (voteType == VoteType.Up && issue.Reporter.Id != userId)
+        // Award reputation points to the issue reporter when they receive an upvote.
+        // Only when the upvote is new or flipped from a downvote — re-submitting the
+        // same upvote must not award points again (it made reputation farmable).
+        if (voteType == VoteType.Up && existingVote?.Value != VoteType.Up && issue.Reporter.Id != userId)
         {
             await _reputationService.AddPointsAsync(
                 issue.Reporter.Id,
@@ -464,6 +478,7 @@ public class IssueService : IIssueService
                 issue.Downvotes = Math.Max(0, issue.Downvotes - 1);
 
             await _voteRepo.DeleteAsync(existingVote.Id);
+            issue.Score = issue.Upvotes - issue.Downvotes;
             issue.LastActivityAt = DateTime.UtcNow;
             await _issueRepo.ReplaceAsync(issueId, issue);
         }
@@ -505,53 +520,34 @@ public class IssueService : IIssueService
         if (pageSize > 100) pageSize = 100; // Max page size
     }
 
-    private static IEnumerable<Issue> ApplySort(IEnumerable<Issue> issues, IssueSortOption sort)
+    /// <summary>
+    /// Database-side sort keys for each sort option. Sorting must happen in the
+    /// query (not on the returned page) or pagination silently reorders only
+    /// the current page of natural-order documents.
+    /// </summary>
+    private static IReadOnlyList<SortKey<Issue>> GetSortKeys(IssueSortOption sort)
     {
         return sort switch
         {
-            IssueSortOption.MostVoted => issues
-                .OrderByDescending(i => i.Upvotes - i.Downvotes)
-                .ThenByDescending(i => i.Upvotes)
-                .ThenByDescending(i => i.LastActivityAt)
-                .ThenByDescending(i => i.CreatedAt),
-            IssueSortOption.MostViewed => issues
-                .OrderByDescending(i => i.ViewCount)
-                .ThenByDescending(i => i.LastActivityAt)
-                .ThenByDescending(i => i.CreatedAt),
-            _ => issues
-                .OrderByDescending(i => i.LastActivityAt)
-                .ThenByDescending(i => i.CreatedAt)
+            IssueSortOption.MostVoted => new[]
+            {
+                new SortKey<Issue>(i => i.Score, Descending: true),
+                new SortKey<Issue>(i => i.Upvotes, Descending: true),
+                new SortKey<Issue>(i => i.LastActivityAt, Descending: true),
+                new SortKey<Issue>(i => i.CreatedAt, Descending: true)
+            },
+            IssueSortOption.MostViewed => new[]
+            {
+                new SortKey<Issue>(i => i.ViewCount, Descending: true),
+                new SortKey<Issue>(i => i.LastActivityAt, Descending: true),
+                new SortKey<Issue>(i => i.CreatedAt, Descending: true)
+            },
+            _ => new[]
+            {
+                new SortKey<Issue>(i => i.LastActivityAt, Descending: true),
+                new SortKey<Issue>(i => i.CreatedAt, Descending: true)
+            }
         };
-    }
-
-    /// <summary>
-    /// Soft delete an issue - marks it as deleted but keeps data for recovery
-    /// </summary>
-    public async Task SoftDeleteIssueAsync(string issueId)
-    {
-        var issue = await _issueRepo.GetByIdAsync(issueId);
-        if (issue == null)
-            throw new KeyNotFoundException($"Issue {issueId} not found");
-
-        issue.IsDeleted = true;
-        issue.UpdatedAt = DateTime.UtcNow;
-
-        await _issueRepo.ReplaceAsync(issueId, issue);
-    }
-
-    /// <summary>
-    /// Restore a soft-deleted issue
-    /// </summary>
-    public async Task RestoreIssueAsync(string issueId)
-    {
-        var issue = await _issueRepo.GetByIdAsync(issueId);
-        if (issue == null)
-            throw new KeyNotFoundException($"Issue {issueId} not found");
-
-        issue.IsDeleted = false;
-        issue.UpdatedAt = DateTime.UtcNow;
-
-        await _issueRepo.ReplaceAsync(issueId, issue);
     }
 
     /// <summary>
@@ -572,17 +568,6 @@ public class IssueService : IIssueService
         return issues
             .OrderByDescending(i => i.CreatedAt)
             .ToList();
-    }
-
-    /// <summary>
-    /// Get count of issues for a specific city
-    /// </summary>
-    public async Task<int> GetIssueCountByCityAsync(string cityId)
-    {
-        var issues = await _issueRepo.FindAsync(i => 
-            i.CityId == cityId && !i.IsDeleted);
-        
-        return issues.Count();
     }
 
     /// <summary>
@@ -653,17 +638,8 @@ public class IssueService : IIssueService
                 combined, parameter);
         }
 
-        // Use QueryAsync for paginated results - database handles sorting and pagination
-        var results = await _issueRepo.QueryAsync(combinedFilter, skip, pageSize);
-        
-        // Apply sorting on the paginated results (limited to pageSize items, not all)
-        var sortedIssues = ApplySort(results.Items.AsEnumerable(), sort).ToList();
-
-        return new PagedResult<Issue>
-        {
-            Items = sortedIssues,
-            Total = results.Total
-        };
+        // Database handles filtering, sorting, and pagination in one query.
+        return await _issueRepo.QueryAsync(combinedFilter, skip, pageSize, GetSortKeys(sort));
     }
 
     public async Task<IssuePublicOverview> GetPublicIssueOverviewAsync(int featuredCount = 3)
@@ -676,19 +652,15 @@ public class IssueService : IIssueService
         var fixedIssues = await _issueRepo.CountAsync(i => !i.IsDeleted && i.Status == IssueStatus.Fixed);
         var criticalIssues = await _issueRepo.CountAsync(i => !i.IsDeleted && i.Priority == IssuePriority.Critical);
 
-        // Get featured issues - only load top N items
-        var pagedFeaturedIssues = await _issueRepo.QueryAsync(i => !i.IsDeleted, 0, featuredCount);
-        var featured = ApplySort(pagedFeaturedIssues.Items.AsEnumerable(), IssueSortOption.MostVoted)
-            .ToList();
+        // Get featured issues - the top voted N, sorted in the database
+        var pagedFeaturedIssues = await _issueRepo.QueryAsync(
+            i => !i.IsDeleted, 0, featuredCount, GetSortKeys(IssueSortOption.MostVoted));
+        var featured = pagedFeaturedIssues.Items.ToList();
 
-        // For cities covered, we still need to load some data, but limit to a reasonable amount
-        // TODO: Consider adding a CountDistinctAsync method to the repository
-        var allIssues = await _issueRepo.FindAsync(i => !i.IsDeleted);
-        var citiesCovered = allIssues
-            .Where(i => !string.IsNullOrWhiteSpace(i.CityId))
-            .Select(i => i.CityId)
-            .Distinct(StringComparer.Ordinal)
-            .Count();
+        // Distinct city count computed server-side; this used to materialize
+        // every non-deleted issue in memory on each overview render.
+        var cityIds = await _issueRepo.DistinctAsync(i => i.CityId, i => !i.IsDeleted);
+        var citiesCovered = cityIds.Count(id => !string.IsNullOrWhiteSpace(id));
 
         return new IssuePublicOverview
         {
@@ -716,27 +688,11 @@ public class IssueService : IIssueService
         ValidatePagination(ref page, ref pageSize);
         var skip = (page - 1) * pageSize;
 
-        var filters = new List<System.Linq.Expressions.Expression<System.Func<Issue, bool>>>
-        {
-            i => !i.IsDeleted && i.TagIds.Contains(tagId)
-        };
-
-        System.Linq.Expressions.Expression<System.Func<Issue, bool>> combinedFilter = filters[0];
-
-        var allIssues = await _issueRepo.FindAsync(combinedFilter);
-        var totalCount = allIssues.Count();
-
-        var issues = allIssues
-            .OrderByDescending(i => i.CreatedAt)
-            .Skip(skip)
-            .Take(pageSize)
-            .ToList();
-
-        return new PagedResult<Issue>
-        {
-            Items = issues,
-            Total = totalCount
-        };
+        return await _issueRepo.QueryAsync(
+            i => !i.IsDeleted && i.TagIds.Contains(tagId),
+            skip,
+            pageSize,
+            new[] { new SortKey<Issue>(i => i.CreatedAt, Descending: true) });
     }
 
     public async Task UpdateIssueDetailsAsync(
@@ -772,8 +728,6 @@ public class IssueService : IIssueService
         // Update title
         if (!string.IsNullOrWhiteSpace(title) && title != issue.Title)
         {
-            if (string.IsNullOrWhiteSpace(title))
-                throw new ArgumentException("Title cannot be empty", nameof(title));
             if (title.Length > 200)
                 throw new ArgumentException("Title must not exceed 200 characters", nameof(title));
 
@@ -793,8 +747,6 @@ public class IssueService : IIssueService
         // Update description
         if (!string.IsNullOrWhiteSpace(description) && description != issue.Description)
         {
-            if (string.IsNullOrWhiteSpace(description))
-                throw new ArgumentException("Description cannot be empty", nameof(description));
             if (description.Length > 5000)
                 throw new ArgumentException("Description must not exceed 5000 characters", nameof(description));
             if (description.Length < 10)
@@ -856,7 +808,7 @@ public class IssueService : IIssueService
                 // Update city via reverse geocoding
                 try
                 {
-                    var (newCity, newAddress) = await ReverseGeocodeLocationAsync(latitude.Value, longitude.Value);
+                    var (newAddress, newCity) = await ReverseGeocodeLocationAsync(latitude.Value, longitude.Value);
                     if (!string.IsNullOrEmpty(newAddress) && string.IsNullOrWhiteSpace(address))
                     {
                         issue.Address = newAddress;

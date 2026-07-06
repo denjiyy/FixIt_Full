@@ -48,9 +48,10 @@ Backend is **production-deployed on Railway** against MongoDB Atlas. Mobile (iOS
 - **Cron-based scheduling** — leaderboard regeneration uses `Cronos` expressions; the previous `Timer + FromDays(30)` had ~5-day annual drift.
 - **CI as a real gate** — Codecov status checks block coverage regressions; vulnerable-package check on every PR.
 - **Integration tests** — `WebApplicationFactory<Program>` + Mongo `Testcontainers` for full HTTP-roundtrip coverage of auth, the Safety/hazard lifecycle, and the issue lifecycle (report → vote → comment).
-- **394 tests passing** — 348 backend (27 integration via Testcontainers, the rest unit + service) and 46 mobile view-model/service tests.
+- **400 tests passing** — 354 backend (29 integration via Testcontainers, the rest unit + service) and 46 mobile view-model/service tests.
+- **Atomic reputation pipeline** — point awards, achievement grants, and trust-level updates use atomic Mongo updates (`$inc` / guarded `$push`) instead of read-modify-replace, so concurrent awards can no longer lose points or double-grant achievements; the `ApplicationUser` reputation snapshot (JWT claims, profiles) stays in sync. Verified by a 20-writer concurrency integration test.
 
-Known deferred items (Phase 4 candidates): Mongo multi-document transactions for the reputation pipeline, CSP nonces to remove `'unsafe-inline'`, and the rest of `IssueService` decomposition (vote methods → `VoteService`).
+Known deferred items (Phase 4 candidates): CSP nonces to remove `'unsafe-inline'`, and the rest of `IssueService` decomposition (vote methods → `VoteService`).
 
 ---
 

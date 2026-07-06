@@ -128,7 +128,7 @@ namespace FixIt.Controllers
                 }
 
                 var content = await response.Content.ReadAsStringAsync(cts.Token);
-                _logger.LogInformation("Nominatim raw response for {Lat},{Lng}: {Content}", lat, lng, content);
+                _logger.LogDebug("Nominatim raw response for {Lat},{Lng}: {Content}", lat, lng, content);
 
                 using var doc = JsonDocument.Parse(content);
                 var root = doc.RootElement;

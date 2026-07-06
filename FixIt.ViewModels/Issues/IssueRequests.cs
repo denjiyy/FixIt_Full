@@ -94,11 +94,6 @@ public class CreateCommentRequest
     public string Text { get; set; } = null!;
 
     /// <summary>
-    /// Whether to post the comment anonymously
-    /// </summary>
-    public bool IsAnonymous { get; set; } = false;
-
-    /// <summary>
     /// Optional list of media IDs to attach to the comment
     /// </summary>
     public IEnumerable<string>? MediaIds { get; set; }

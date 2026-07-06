@@ -80,7 +80,9 @@ public static class MapperExtensions
         new()
         {
             Id = user.Id,
-            DisplayName = user.DisplayName,
+            // Legacy documents can carry a raw email as the display name;
+            // never let it reach API consumers verbatim.
+            DisplayName = ReporterDisplay.Clean(user.DisplayName),
             AvatarUrl = user.AvatarUrl
         };
 

@@ -159,6 +159,15 @@ public class CommentService : ICommentService
         return sortedComments;
     }
 
+    public async Task<Comment?> GetCommentAsync(string issueId, string commentId)
+    {
+        var comment = await _commentRepo.GetByIdAsync(commentId);
+        if (comment == null || comment.IsDeleted || comment.IssueId != issueId)
+            return null;
+
+        return comment;
+    }
+
     public async Task DeleteCommentAsync(string issueId, string commentId)
     {
         var comment = await _commentRepo.GetByIdAsync(commentId);
@@ -174,7 +183,7 @@ public class CommentService : ICommentService
         await _commentRepo.ReplaceAsync(commentId, comment);
     }
 
-    public async Task LikeCommentAsync(string issueId, string commentId, string userId)
+    public async Task<Comment> LikeCommentAsync(string issueId, string commentId, string userId)
     {
         var comment = await _commentRepo.GetByIdAsync(commentId);
         if (comment == null)
@@ -188,9 +197,10 @@ public class CommentService : ICommentService
         comment.LikedBy.Add(userId);
 
         await _commentRepo.ReplaceAsync(commentId, comment);
+        return comment;
     }
 
-    public async Task DislikeCommentAsync(string issueId, string commentId, string userId)
+    public async Task<Comment> DislikeCommentAsync(string issueId, string commentId, string userId)
     {
         var comment = await _commentRepo.GetByIdAsync(commentId);
         if (comment == null)
@@ -204,5 +214,6 @@ public class CommentService : ICommentService
         comment.DislikedBy.Add(userId);
 
         await _commentRepo.ReplaceAsync(commentId, comment);
+        return comment;
     }
 }

@@ -174,7 +174,10 @@
         const GEOCODING_DEBOUNCE_MS = 300;
         const GEOCODING_REQUEST_THROTTLE_MS = 500;
         let hazardRefreshInterval = null;
-        const HAZARD_REFRESH_INTERVAL_MS = 5000;
+        // Background refresh cadence. Frequent enough to surface new reports,
+        // slow enough not to hammer the API from every open tab.
+        const HAZARD_REFRESH_INTERVAL_MS = 30000;
+        let hasLoadedHazardsOnce = false;
 
         const elements = {};
         let hazardToast;
@@ -449,38 +452,42 @@
         }
 
         async function loadNearbyHazards() {
-            elements.hazardsList.innerHTML = `
-                <div class="hazard-list-placeholder">
-                    <i class="bi bi-arrow-repeat"></i>
-                    <h3>${escapeHtml(localized.loadingHazards)}</h3>
-                    <p class="mb-0">Please wait while we refresh nearby hazard data.</p>
-                </div>
-            `;
+            // Only the very first load replaces the list with a placeholder;
+            // periodic background refreshes swap content in place so the list
+            // doesn't flicker, lose scroll position, or spam error toasts.
+            const isInitialLoad = !hasLoadedHazardsOnce;
+            if (isInitialLoad) {
+                elements.hazardsList.innerHTML = `
+                    <div class="hazard-list-placeholder">
+                        <i class="bi bi-arrow-repeat"></i>
+                        <h3>${escapeHtml(localized.loadingHazards)}</h3>
+                        <p class="mb-0">Please wait while we refresh nearby hazard data.</p>
+                    </div>
+                `;
+            }
 
             try {
                 const response = await fetch(`/api/safety/nearby-hazards?cityId=${encodeURIComponent(currentCity)}&latitude=${userLocation.lat}&longitude=${userLocation.lng}&radiusKm=10`);
 
                 if (!response.ok) {
-                    showHazardNotice(`${localized.failedToLoadHazards} (${response.status})`, 'danger');
                     throw new Error(`HTTP error! status: ${response.status}`);
                 }
 
                 const data = await response.json();
                 if (data.success && Array.isArray(data.data)) {
+                    hasLoadedHazardsOnce = true;
                     displayHazards(data.data);
                     updateStatistics(data.data);
                     return;
                 }
 
-                showHazardNotice(data.message || localized.failedToLoadHazards, 'danger');
-                elements.hazardsList.innerHTML = `
-                    <div class="hazard-list-placeholder hazard-list-placeholder--warn">
-                        <i class="bi bi-exclamation-circle"></i>
-                        <h3>${escapeHtml(localized.noHazardsArea)}</h3>
-                        <p class="mb-0">Try adjusting the active radius by moving to a different area.</p>
-                    </div>
-                `;
+                throw new Error(data.message || 'Unexpected hazards payload');
             } catch {
+                if (!isInitialLoad) {
+                    // Keep showing the last good data; the next tick retries.
+                    return;
+                }
+
                 showHazardNotice(localized.failedToLoadHazards, 'danger');
                 elements.hazardsList.innerHTML = `
                     <div class="hazard-list-placeholder hazard-list-placeholder--warn">
@@ -588,6 +595,16 @@
             }
 
             applyFilters();
+            syncSelectedHazardHighlight();
+        }
+
+        function syncSelectedHazardHighlight() {
+            document.querySelectorAll('[data-hazard-item]').forEach((item) => {
+                const trigger = item.querySelector('[data-select-hazard]');
+                const isActive = Boolean(selectedHazardId) &&
+                    trigger?.getAttribute('data-select-hazard') === selectedHazardId;
+                item.classList.toggle('is-active', isActive);
+            });
         }
 
         function updateStatistics(hazards) {
@@ -610,12 +627,7 @@
             }
 
             selectedHazardId = String(hazardId);
-
-            document.querySelectorAll('[data-hazard-item]').forEach((item) => {
-                const trigger = item.querySelector('[data-select-hazard]');
-                const isActive = trigger?.getAttribute('data-select-hazard') === selectedHazardId;
-                item.classList.toggle('is-active', Boolean(isActive));
-            });
+            syncSelectedHazardHighlight();
 
             if (hazardMarkers[selectedHazardId]) {
                 const marker = hazardMarkers[selectedHazardId];

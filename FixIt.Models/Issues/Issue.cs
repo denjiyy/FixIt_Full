@@ -49,6 +49,13 @@ public class Issue
     public int Upvotes { get; set; }
     public int Downvotes { get; set; }
 
+    /// <summary>
+    /// Denormalized net vote score (Upvotes - Downvotes). Maintained on every
+    /// vote mutation so MongoDB can sort "most voted" queries server-side;
+    /// backfilled for pre-existing documents by Migration_20260705_001.
+    /// </summary>
+    public int Score { get; set; }
+
     public int Version { get; set; } = 1;
 
     [BsonRepresentation(BsonType.ObjectId)]

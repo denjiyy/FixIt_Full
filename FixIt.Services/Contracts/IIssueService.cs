@@ -79,13 +79,7 @@ public interface IIssueService
     Task RemoveVoteAsync(string issueId, string userId);
     Task DeleteIssueAsync(string issueId);
 
-    Task SoftDeleteIssueAsync(string issueId);
-
-    Task RestoreIssueAsync(string issueId);
-
     Task<List<Issue>> GetIssuesByCityAsync(string cityId);
-
-    Task<int> GetIssueCountByCityAsync(string cityId);
 
     Task<PagedResult<Issue>> GetAllIssuesAsync(
         string? searchQuery = null,

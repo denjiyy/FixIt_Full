@@ -1,6 +1,6 @@
 using FixIt.Extensions;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OutputCaching;
 using FixIt.Services.Contracts;
 using FixIt.Services.Constants;
 using FixIt.ViewModels;
@@ -33,6 +33,7 @@ public class TagsController : ControllerBase
     /// <param name="limit">Maximum number of tags to return (default: 20, max: 100)</param>
     /// <returns>List of popular tags</returns>
     [HttpGet("popular")]
+    [OutputCache(PolicyName = "tag-cache")]
     [ProducesResponseType(typeof(ApiResponse<IEnumerable<TagResponse>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ApiResponse<IEnumerable<TagResponse>>>> GetPopularTags(
@@ -220,20 +221,6 @@ public class TagsController : ControllerBase
             _logger.LogError(ex, "Error creating tag");
             return BadRequest(ApiResponse<object>.CreateError("Failed to create tag"));
         }
-    }
-
-    /// <summary>
-    /// Health check endpoint
-    /// </summary>
-    /// <returns>Health status</returns>
-    [HttpGet("health")]
-    [AllowAnonymous]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
-    public ActionResult<ApiResponse<object>> Health()
-    {
-        return Ok(ApiResponse<object>.CreateSuccess(
-            new { status = "healthy", timestamp = DateTime.UtcNow }
-        ));
     }
 
 }

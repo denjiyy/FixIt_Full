@@ -7,12 +7,20 @@ using FixIt.Models.Users;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 using System.Linq.Expressions;
 
 namespace FixIt.Tests.Services;
 
 public class ReputationServiceTests
 {
+    /// <summary>
+    /// In-memory document state backing the stateful repository fake — see
+    /// <see cref="UseStatefulReputationRepo"/>.
+    /// </summary>
+    private UserReputation? _reputationState;
+
     private readonly Mock<IRepository<UserReputation>> _reputationRepoMock;
     private readonly Mock<IRepository<ReputationTransaction>> _transactionRepoMock;
     private readonly Mock<IRepository<LeaderboardEntry>> _leaderboardRepoMock;
@@ -66,14 +74,7 @@ public class ReputationServiceTests
     {
         // Arrange
         const string userId = "user1";
-        UserReputation? savedReputation = null;
-
-        _reputationRepoMock.Setup(r => r.GetByIdAsync(userId))
-            .ReturnsAsync((UserReputation?)null);
-
-        _reputationRepoMock.Setup(r => r.InsertAsync(It.IsAny<UserReputation>()))
-            .Callback<UserReputation>(rep => savedReputation = rep)
-            .ReturnsAsync((UserReputation r) => r);
+        UseStatefulReputationRepo(initialState: null, upsertUserId: userId);
 
         // Act
         var result = await _reputationService.GetOrCreateUserReputationAsync(userId);
@@ -83,7 +84,6 @@ public class ReputationServiceTests
         Assert.Equal(userId, result.UserId);
         Assert.Equal(0, result.TotalPoints);
         Assert.Equal(0, result.TrustLevel);
-        _reputationRepoMock.Verify(r => r.InsertAsync(It.IsAny<UserReputation>()), Times.Once);
     }
 
     [Fact]
@@ -91,16 +91,13 @@ public class ReputationServiceTests
     {
         // Arrange
         const string userId = "user1";
-        var existingReputation = new UserReputation 
-        { 
-            Id = userId, 
-            UserId = userId, 
+        UseStatefulReputationRepo(new UserReputation
+        {
+            Id = userId,
+            UserId = userId,
             TotalPoints = 100,
             TrustLevel = 2
-        };
-
-        _reputationRepoMock.Setup(r => r.GetByIdAsync(userId))
-            .ReturnsAsync(existingReputation);
+        }, upsertUserId: userId);
 
         // Act
         var result = await _reputationService.GetOrCreateUserReputationAsync(userId);
@@ -119,26 +116,14 @@ public class ReputationServiceTests
         const string userId = "user1";
         const int pointsToAdd = 50;
         const string reason = "issue_reported";
-        
-        var existingReputation = new UserReputation 
-        { 
-            Id = userId, 
-            UserId = userId, 
+
+        UseStatefulReputationRepo(new UserReputation
+        {
+            Id = userId,
+            UserId = userId,
             TotalPoints = 100,
             IssuesReported = 5
-        };
-
-        UserReputation? updatedReputation = null;
-
-        _reputationRepoMock.Setup(r => r.GetByIdAsync(userId))
-            .ReturnsAsync(existingReputation);
-
-        _reputationRepoMock.Setup(r => r.InsertAsync(It.IsAny<UserReputation>()))
-            .ReturnsAsync((UserReputation r) => r);
-
-        _reputationRepoMock.Setup(r => r.ReplaceAsync(userId, It.IsAny<UserReputation>()))
-            .Callback<string, UserReputation>((_, rep) => updatedReputation = rep)
-            .Returns(Task.CompletedTask);
+        }, upsertUserId: userId);
 
         _transactionRepoMock.Setup(r => r.InsertAsync(It.IsAny<ReputationTransaction>()))
             .ReturnsAsync((ReputationTransaction t) => t);
@@ -147,11 +132,10 @@ public class ReputationServiceTests
         await _reputationService.AddPointsAsync(userId, pointsToAdd, reason);
 
         // Assert
-        Assert.NotNull(updatedReputation);
-        Assert.Equal(215, updatedReputation.TotalPoints); // 100 + 50 + achievement rewards (65)
-        Assert.Equal(6, updatedReputation.IssuesReported); // 5 + 1
+        Assert.NotNull(_reputationState);
+        Assert.Equal(215, _reputationState!.TotalPoints); // 100 + 50 + achievement rewards (65)
+        Assert.Equal(6, _reputationState.IssuesReported); // 5 + 1
         _transactionRepoMock.Verify(r => r.InsertAsync(It.IsAny<ReputationTransaction>()), Times.Once);
-        _reputationRepoMock.Verify(r => r.ReplaceAsync(userId, It.IsAny<UserReputation>()), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -159,25 +143,13 @@ public class ReputationServiceTests
     {
         // Arrange
         const string userId = "user1";
-        var reputation = new UserReputation 
-        { 
-            Id = userId, 
-            UserId = userId, 
+        UseStatefulReputationRepo(new UserReputation
+        {
+            Id = userId,
+            UserId = userId,
             TotalPoints = 0,
             CommentsPosted = 2
-        };
-
-        UserReputation? capturedReputation = null;
-
-        _reputationRepoMock.Setup(r => r.GetByIdAsync(userId))
-            .ReturnsAsync(reputation);
-
-        _reputationRepoMock.Setup(r => r.InsertAsync(It.IsAny<UserReputation>()))
-            .ReturnsAsync((UserReputation r) => r);
-
-        _reputationRepoMock.Setup(r => r.ReplaceAsync(userId, It.IsAny<UserReputation>()))
-            .Callback<string, UserReputation>((_, rep) => capturedReputation = rep)
-            .Returns(Task.CompletedTask);
+        }, upsertUserId: userId);
 
         _transactionRepoMock.Setup(r => r.InsertAsync(It.IsAny<ReputationTransaction>()))
             .ReturnsAsync((ReputationTransaction t) => t);
@@ -186,9 +158,81 @@ public class ReputationServiceTests
         await _reputationService.AddPointsAsync(userId, 10, "comment_posted");
 
         // Assert
-        Assert.NotNull(capturedReputation);
-        Assert.Equal(15, capturedReputation.TotalPoints); // 10 + verified-email achievement reward (5)
-        Assert.Equal(3, capturedReputation.CommentsPosted); // 2 + 1
+        Assert.NotNull(_reputationState);
+        Assert.Equal(15, _reputationState!.TotalPoints); // 10 + verified-email achievement reward (5)
+        Assert.Equal(3, _reputationState.CommentsPosted); // 2 + 1
+    }
+
+    [Fact]
+    public async Task AddPointsAsync_DoesNotAwardSameAchievementTwice()
+    {
+        // Arrange: user already holds the achievements a second award would re-derive.
+        const string userId = "user1";
+        UseStatefulReputationRepo(new UserReputation
+        {
+            Id = userId,
+            UserId = userId,
+            TotalPoints = 20,
+            IssuesReported = 1,
+            Achievements = new List<Achievement>
+            {
+                new() { Type = AchievementType.FirstReporter, Name = "First Reporter", Description = "x", PointsReward = 10 },
+                new() { Type = AchievementType.VerifiedCitizen, Name = "Verified Citizen", Description = "x", PointsReward = 5 }
+            }
+        }, upsertUserId: userId);
+
+        _transactionRepoMock.Setup(r => r.InsertAsync(It.IsAny<ReputationTransaction>()))
+            .ReturnsAsync((ReputationTransaction t) => t);
+
+        // Act
+        await _reputationService.AddPointsAsync(userId, 2, "received_upvote");
+
+        // Assert: only the vote's 2 points landed, and no duplicate badges.
+        Assert.NotNull(_reputationState);
+        Assert.Equal(22, _reputationState!.TotalPoints);
+        Assert.Equal(2, _reputationState.Achievements.Count);
+    }
+
+    [Fact]
+    public async Task AddPointsAsync_SyncsApplicationUserSnapshot()
+    {
+        // Arrange
+        const string userId = "user1";
+        var user = new ApplicationUser
+        {
+            Id = MongoDB.Bson.ObjectId.GenerateNewId(),
+            Email = "snapshot@example.com",
+            EmailConfirmed = false,
+            ReputationScore = 0,
+            TrustLevel = 0
+        };
+
+        _userManagerMock.Setup(m => m.FindByIdAsync(userId)).ReturnsAsync(user);
+        _userManagerMock.Setup(m => m.UpdateAsync(user)).ReturnsAsync(IdentityResult.Success);
+
+        UseStatefulReputationRepo(new UserReputation
+        {
+            Id = userId,
+            UserId = userId,
+            TotalPoints = 10,
+            IssuesReported = 2,
+            Achievements = new List<Achievement>
+            {
+                new() { Type = AchievementType.FirstReporter, Name = "First Reporter", Description = "x", PointsReward = 10 }
+            }
+        }, upsertUserId: userId);
+
+        _transactionRepoMock.Setup(r => r.InsertAsync(It.IsAny<ReputationTransaction>()))
+            .ReturnsAsync((ReputationTransaction t) => t);
+
+        // Act
+        await _reputationService.AddPointsAsync(userId, 5, "issue_reported");
+
+        // Assert: the denormalized snapshot (JWT claims, profiles) follows the
+        // live totals instead of staying frozen at its initial value.
+        Assert.Equal(_reputationState!.TotalPoints, user.ReputationScore);
+        Assert.Equal(1, user.TrustLevel); // 15 points => Active
+        _userManagerMock.Verify(m => m.UpdateAsync(user), Times.Once);
     }
 
     [Fact]
@@ -381,5 +425,100 @@ public class ReputationServiceTests
         Assert.Equal("user-b", insertedEntries[1].UserId);
         Assert.Equal(1, insertedEntries[0].Rank);
         Assert.Equal(2, insertedEntries[1].Rank);
+    }
+
+    /// <summary>
+    /// Wires the reputation repo mock to behave like a single Mongo document:
+    /// GetByIdAsync returns the current state, and FindOneAndUpdateAsync
+    /// evaluates the filter against it and applies the rendered update
+    /// ($inc/$set/$setOnInsert/$push), mirroring server-side semantics.
+    /// </summary>
+    private void UseStatefulReputationRepo(UserReputation? initialState, string upsertUserId)
+    {
+        _reputationState = initialState;
+
+        _reputationRepoMock.Setup(r => r.GetByIdAsync(It.IsAny<string>()))
+            .ReturnsAsync(() => _reputationState);
+
+        _reputationRepoMock
+            .Setup(r => r.FindOneAndUpdateAsync(
+                It.IsAny<Expression<Func<UserReputation, bool>>>(),
+                It.IsAny<Func<UpdateDefinitionBuilder<UserReputation>, UpdateDefinition<UserReputation>>>(),
+                It.IsAny<bool>()))
+            .ReturnsAsync((
+                Expression<Func<UserReputation, bool>> filter,
+                Func<UpdateDefinitionBuilder<UserReputation>, UpdateDefinition<UserReputation>> updateFactory,
+                bool upsert) =>
+            {
+                var matches = _reputationState != null && filter.Compile()(_reputationState);
+                if (!matches)
+                {
+                    if (!upsert)
+                    {
+                        return null;
+                    }
+
+                    _reputationState = new UserReputation { Id = upsertUserId, UserId = upsertUserId };
+                    ApplyRenderedUpdate(_reputationState, updateFactory, isInsert: true);
+                    return _reputationState;
+                }
+
+                ApplyRenderedUpdate(_reputationState!, updateFactory, isInsert: false);
+                return _reputationState;
+            });
+    }
+
+    private static void ApplyRenderedUpdate(
+        UserReputation target,
+        Func<UpdateDefinitionBuilder<UserReputation>, UpdateDefinition<UserReputation>> updateFactory,
+        bool isInsert)
+    {
+        var registry = BsonSerializer.SerializerRegistry;
+        var serializer = registry.GetSerializer<UserReputation>();
+        var rendered = updateFactory(Builders<UserReputation>.Update)
+            .Render(new RenderArgs<UserReputation>(serializer, registry))
+            .AsBsonDocument;
+
+        foreach (var operation in rendered)
+        {
+            if (operation.Name == "$setOnInsert" && !isInsert)
+            {
+                continue;
+            }
+
+            foreach (var field in operation.Value.AsBsonDocument)
+            {
+                var property = typeof(UserReputation).GetProperty(field.Name)
+                    ?? throw new InvalidOperationException($"Unknown field '{field.Name}' in update definition.");
+
+                switch (operation.Name)
+                {
+                    case "$inc":
+                        property.SetValue(target, (int)property.GetValue(target)! + field.Value.AsInt32);
+                        break;
+                    case "$set":
+                    case "$setOnInsert":
+                        if (property.PropertyType == typeof(int))
+                        {
+                            property.SetValue(target, field.Value.AsInt32);
+                        }
+                        else if (property.PropertyType == typeof(DateTime))
+                        {
+                            property.SetValue(target, field.Value.ToUniversalTime());
+                        }
+                        else
+                        {
+                            property.SetValue(target, field.Value.AsString);
+                        }
+                        break;
+                    case "$push":
+                        var achievement = BsonSerializer.Deserialize<Achievement>(field.Value.AsBsonDocument);
+                        target.Achievements.Add(achievement);
+                        break;
+                    default:
+                        throw new InvalidOperationException($"Unhandled update operator '{operation.Name}'.");
+                }
+            }
+        }
     }
 }

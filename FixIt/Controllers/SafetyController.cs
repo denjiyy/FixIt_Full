@@ -217,18 +217,6 @@ public class SafetyController : ControllerBase
     }
 
     /// <summary>
-    /// Report a hazard anonymously (legacy endpoint - redirects to unified report endpoint)
-    /// </summary>
-    [HttpPost("report-anonymous")]
-    [ApiAuthorize]
-    public async Task<ActionResult<ApiResponse<HazardDetailResponse>>> ReportHazardAnonymous(
-        [FromBody] AnonymousHazardReportRequest request)
-    {
-        request.IsAnonymous = true;
-        return await ReportHazard(request);
-    }
-
-    /// <summary>
     /// Mobile-friendly hazard creation (POST api/safety/hazards). Accepts string
     /// type/severity, resolves the city from the request or the caller's preferred
     /// city, and delegates to the unified <see cref="ReportHazard"/> pipeline.
@@ -946,7 +934,6 @@ public class AnonymousHazardReportRequest
     public double Latitude { get; set; }
     public double Longitude { get; set; }
     public string? Address { get; set; }
-    public bool IsAnonymous { get; set; } = false;
 }
 
 /// <summary>

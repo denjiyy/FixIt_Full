@@ -190,6 +190,49 @@ public class IssueServiceTests
     }
 
     [Fact]
+    public async Task CreateIssueAsync_WithExistingTag_IncrementsTagUsageCount()
+    {
+        // Arrange
+        var reporter = new UserSummary { Id = "user1", DisplayName = "Test User" };
+        var tag = new Tag { Id = "tag1", Name = "pothole", UsageCount = 3 };
+
+        _issueRepoMock.Setup(r => r.InsertAsync(It.IsAny<Issue>()))
+            .ReturnsAsync((Issue i) => i);
+        _tagRepoMock.Setup(r => r.FindAsync(It.IsAny<Expression<Func<Tag, bool>>>()))
+            .ReturnsAsync(new List<Tag> { tag });
+        _tagRepoMock.Setup(r => r.ReplaceAsync("tag1", It.IsAny<Tag>()))
+            .Returns(Task.CompletedTask);
+
+        // Act
+        await _issueService.CreateIssueAsync(
+            "Test", "Description", 0, 0, "city1", reporter, new[] { "pothole" });
+
+        // Assert: popular-tags ranking depends on the counter staying in sync.
+        Assert.Equal(4, tag.UsageCount);
+        _tagRepoMock.Verify(r => r.ReplaceAsync("tag1", tag), Times.Once);
+    }
+
+    [Fact]
+    public async Task CreateIssueAsync_WithUnknownTag_SeedsUsageCountAtOne()
+    {
+        // Arrange
+        var reporter = new UserSummary { Id = "user1", DisplayName = "Test User" };
+
+        _issueRepoMock.Setup(r => r.InsertAsync(It.IsAny<Issue>()))
+            .ReturnsAsync((Issue i) => i);
+        _tagRepoMock.Setup(r => r.FindAsync(It.IsAny<Expression<Func<Tag, bool>>>()))
+            .ReturnsAsync(new List<Tag>());
+        _tagRepoMock.Setup(r => r.InsertAsync(It.IsAny<Tag>()))
+            .ReturnsAsync((Tag t) => t);
+
+        // Act
+        await _issueService.CreateIssueAsync("Test", "Description", 0, 0, "city1", reporter, new[] { "newtag" });
+
+        // Assert
+        _tagRepoMock.Verify(r => r.InsertAsync(It.Is<Tag>(t => t.Name == "newtag" && t.UsageCount == 1)), Times.Once);
+    }
+
+    [Fact]
     public async Task CreateIssueAsync_WithAnonymousFlag_CreatesAnonymousIssue()
     {
         // Arrange
@@ -315,6 +358,77 @@ public class IssueServiceTests
     }
 
     [Fact]
+    public async Task AddVoteAsync_NewUpvote_AwardsReporterReputationOnce()
+    {
+        // Arrange
+        var issue = new Issue { Id = "issue1", Title = "Test", Upvotes = 1, Reporter = new UserSummary { Id = "reporter1" } };
+
+        _issueRepoMock.Setup(r => r.GetByIdAsync("issue1")).ReturnsAsync(issue);
+        _voteRepoMock.Setup(r => r.FindAsync(It.IsAny<Expression<Func<Vote, bool>>>()))
+            .ReturnsAsync(new List<Vote>());
+        _voteRepoMock.Setup(r => r.InsertAsync(It.IsAny<Vote>())).ReturnsAsync((Vote v) => v);
+        _issueRepoMock.Setup(r => r.ReplaceAsync("issue1", It.IsAny<Issue>())).Returns(Task.CompletedTask);
+
+        // Act
+        await _issueService.AddVoteAsync("issue1", "user1", VoteType.Up);
+
+        // Assert
+        _reputationServiceMock.Verify(
+            r => r.AddPointsAsync("reporter1", 2, "received_upvote", "issue1", null),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task AddVoteAsync_RepeatedUpvote_DoesNotReawardReputation()
+    {
+        // Arrange: the caller already has an upvote recorded on this issue.
+        var issue = new Issue { Id = "issue1", Title = "Test", Upvotes = 2, Reporter = new UserSummary { Id = "reporter1" } };
+        var existingUpvote = new Vote { Id = "vote1", UserId = "user1", IssueId = "issue1", Value = VoteType.Up };
+
+        _issueRepoMock.Setup(r => r.GetByIdAsync("issue1")).ReturnsAsync(issue);
+        _voteRepoMock.Setup(r => r.FindAsync(It.IsAny<Expression<Func<Vote, bool>>>()))
+            .ReturnsAsync(new List<Vote> { existingUpvote });
+        _voteRepoMock.Setup(r => r.DeleteAsync("vote1")).Returns(Task.CompletedTask);
+        _voteRepoMock.Setup(r => r.InsertAsync(It.IsAny<Vote>())).ReturnsAsync((Vote v) => v);
+        _issueRepoMock.Setup(r => r.ReplaceAsync("issue1", It.IsAny<Issue>())).Returns(Task.CompletedTask);
+
+        // Act: submit the same upvote again.
+        await _issueService.AddVoteAsync("issue1", "user1", VoteType.Up);
+
+        // Assert: counts unchanged and no extra reputation for the reporter.
+        Assert.Equal(2, issue.Upvotes);
+        _reputationServiceMock.Verify(
+            r => r.AddPointsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task AddVoteAsync_SwitchingDownvoteToUpvote_AwardsReputation()
+    {
+        // Arrange: the caller previously downvoted.
+        var issue = new Issue { Id = "issue1", Title = "Test", Upvotes = 1, Downvotes = 1, Reporter = new UserSummary { Id = "reporter1" } };
+        var existingDownvote = new Vote { Id = "vote1", UserId = "user1", IssueId = "issue1", Value = VoteType.Down };
+
+        _issueRepoMock.Setup(r => r.GetByIdAsync("issue1")).ReturnsAsync(issue);
+        _voteRepoMock.Setup(r => r.FindAsync(It.IsAny<Expression<Func<Vote, bool>>>()))
+            .ReturnsAsync(new List<Vote> { existingDownvote });
+        _voteRepoMock.Setup(r => r.DeleteAsync("vote1")).Returns(Task.CompletedTask);
+        _voteRepoMock.Setup(r => r.InsertAsync(It.IsAny<Vote>())).ReturnsAsync((Vote v) => v);
+        _issueRepoMock.Setup(r => r.ReplaceAsync("issue1", It.IsAny<Issue>())).Returns(Task.CompletedTask);
+
+        // Act
+        await _issueService.AddVoteAsync("issue1", "user1", VoteType.Up);
+
+        // Assert: counts flipped, score maintained, reputation awarded once.
+        Assert.Equal(2, issue.Upvotes);
+        Assert.Equal(0, issue.Downvotes);
+        Assert.Equal(2, issue.Score);
+        _reputationServiceMock.Verify(
+            r => r.AddPointsAsync("reporter1", 2, "received_upvote", "issue1", null),
+            Times.Once);
+    }
+
+    [Fact]
     public async Task RemoveVoteAsync_WithExistingVote_RemovesVoteSuccessfully()
     {
         // Arrange
@@ -372,41 +486,6 @@ public class IssueServiceTests
     // AddCommentAsync_* and GetCommentsForIssueAsync_* tests moved to
     // CommentServiceTests when comment methods were extracted from IssueService.
 
-    [Fact]
-    public async Task SoftDeleteIssueAsync_MarkIssueAsDeleted()
-    {
-        // Arrange
-        var issue = new Issue { Id = "issue1", Title = "Test", IsDeleted = false };
-        
-        _issueRepoMock.Setup(r => r.GetByIdAsync("issue1"))
-            .ReturnsAsync(issue);
-        _issueRepoMock.Setup(r => r.ReplaceAsync("issue1", It.IsAny<Issue>()))
-            .Returns(Task.CompletedTask);
-
-        // Act
-        await _issueService.SoftDeleteIssueAsync("issue1");
-
-        // Assert
-        Assert.True(issue.IsDeleted);
-    }
-
-    [Fact]
-    public async Task RestoreIssueAsync_ClearsDeletedFlag()
-    {
-        // Arrange
-        var issue = new Issue { Id = "issue1", Title = "Test", IsDeleted = true };
-        
-        _issueRepoMock.Setup(r => r.GetByIdAsync("issue1"))
-            .ReturnsAsync(issue);
-        _issueRepoMock.Setup(r => r.ReplaceAsync("issue1", It.IsAny<Issue>()))
-            .Returns(Task.CompletedTask);
-
-        // Act
-        await _issueService.RestoreIssueAsync("issue1");
-
-        // Assert
-        Assert.False(issue.IsDeleted);
-    }
 
     [Fact]
     public async Task GetIssuesByCityAsync_ReturnsIssuesInCity()
@@ -441,13 +520,9 @@ public class IssueServiceTests
             new Issue { Id = "i2", CityId = "city2", Title = "Issue 2" }
         };
 
-        _issueRepoMock.Setup(r => r.QueryAsync(It.IsAny<Expression<Func<Issue, bool>>>(), It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync((Expression<Func<Issue, bool>> expr, int skip, int limit) =>
-                new PagedResult<Issue>
-                {
-                    Items = issues.Where(expr.Compile()).Skip(skip).Take(limit),
-                    Total = issues.LongCount()
-                });
+        _issueRepoMock.Setup(r => r.QueryAsync(It.IsAny<Expression<Func<Issue, bool>>>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<SortKey<Issue>>>()))
+            .ReturnsAsync((Expression<Func<Issue, bool>> expr, int skip, int limit, IReadOnlyList<SortKey<Issue>> sortKeys) =>
+                ExecuteSortedQuery(issues, expr, skip, limit, sortKeys));
 
         // Act
         var result = await _issueService.GetAllIssuesAsync();
@@ -467,13 +542,9 @@ public class IssueServiceTests
             new() { Id = "i3", Title = "Issue 3", ViewCount = 10, LastActivityAt = DateTime.UtcNow.AddHours(-1) }
         };
 
-        _issueRepoMock.Setup(r => r.QueryAsync(It.IsAny<Expression<Func<Issue, bool>>>(), It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync((Expression<Func<Issue, bool>> expr, int skip, int limit) =>
-                new PagedResult<Issue>
-                {
-                    Items = issues.Where(expr.Compile()).Skip(skip).Take(limit),
-                    Total = issues.LongCount()
-                });
+        _issueRepoMock.Setup(r => r.QueryAsync(It.IsAny<Expression<Func<Issue, bool>>>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<SortKey<Issue>>>()))
+            .ReturnsAsync((Expression<Func<Issue, bool>> expr, int skip, int limit, IReadOnlyList<SortKey<Issue>> sortKeys) =>
+                ExecuteSortedQuery(issues, expr, skip, limit, sortKeys));
 
         // Act
         var result = await _issueService.GetAllIssuesAsync(sort: IssueSortOption.MostViewed);
@@ -494,13 +565,9 @@ public class IssueServiceTests
             new() { Id = "i3", Title = "Old Road", Category = IssueCategory.Infrastructure, CreatedAt = now.AddDays(-40), LastActivityAt = now.AddDays(-40) }
         };
 
-        _issueRepoMock.Setup(r => r.QueryAsync(It.IsAny<Expression<Func<Issue, bool>>>(), It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync((Expression<Func<Issue, bool>> expr, int skip, int limit) =>
-                new PagedResult<Issue>
-                {
-                    Items = issues.Where(expr.Compile()).Skip(skip).Take(limit),
-                    Total = issues.Where(expr.Compile()).LongCount()
-                });
+        _issueRepoMock.Setup(r => r.QueryAsync(It.IsAny<Expression<Func<Issue, bool>>>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<SortKey<Issue>>>()))
+            .ReturnsAsync((Expression<Func<Issue, bool>> expr, int skip, int limit, IReadOnlyList<SortKey<Issue>> sortKeys) =>
+                ExecuteSortedQuery(issues, expr, skip, limit, sortKeys));
 
         // Act
         var result = await _issueService.GetAllIssuesAsync(
@@ -616,13 +683,14 @@ public class IssueServiceTests
         _issueRepoMock.Setup(r => r.CountAsync(It.IsAny<Expression<Func<Issue, bool>>>()))
             .ReturnsAsync((Expression<Func<Issue, bool>> expr) =>
                 issues.Where(expr.Compile()).LongCount());
-        _issueRepoMock.Setup(r => r.QueryAsync(It.IsAny<Expression<Func<Issue, bool>>>(), It.IsAny<int>(), It.IsAny<int>()))
-            .ReturnsAsync((Expression<Func<Issue, bool>> expr, int skip, int limit) =>
-                new PagedResult<Issue>
-                {
-                    Items = issues.Where(expr.Compile()).Skip(skip).Take(limit),
-                    Total = issues.Where(expr.Compile()).LongCount()
-                });
+        _issueRepoMock.Setup(r => r.DistinctAsync(
+                It.IsAny<Expression<Func<Issue, string>>>(),
+                It.IsAny<Expression<Func<Issue, bool>>>()))
+            .ReturnsAsync((Expression<Func<Issue, string>> field, Expression<Func<Issue, bool>> expr) =>
+                issues.Where(expr.Compile()).Select(field.Compile()).Distinct().ToList());
+        _issueRepoMock.Setup(r => r.QueryAsync(It.IsAny<Expression<Func<Issue, bool>>>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<SortKey<Issue>>>()))
+            .ReturnsAsync((Expression<Func<Issue, bool>> expr, int skip, int limit, IReadOnlyList<SortKey<Issue>> sortKeys) =>
+                ExecuteSortedQuery(issues, expr, skip, limit, sortKeys));
 
         // Act
         var result = await _issueService.GetPublicIssueOverviewAsync(2);
@@ -636,8 +704,43 @@ public class IssueServiceTests
         Assert.Equal(1, result.CriticalIssues);
         Assert.Equal(3, result.CitiesCovered);
         Assert.Equal(3, result.ActiveIssues);
-        // Featured issues are the first 2 from the repo, sorted by MostVoted (by LastActivityAt since all have 0 votes)
-        // i1 (older) and i2 (more recent) from repo are sorted to [i2, i1] by most recent activity
-        Assert.Equal(new[] { "i2", "i1" }, result.FeaturedIssues.Select(issue => issue.Id));
+        // Featured issues are the global top 2 by MostVoted; with all scores at 0
+        // the tiebreaker is most recent activity, so i2 (-1h) then i3 (-2h).
+        Assert.Equal(new[] { "i2", "i3" }, result.FeaturedIssues.Select(issue => issue.Id));
+    }
+
+    /// <summary>
+    /// In-memory equivalent of the repository's sorted QueryAsync overload:
+    /// filter, then apply each sort key in order, then paginate.
+    /// </summary>
+    private static PagedResult<Issue> ExecuteSortedQuery(
+        List<Issue> issues,
+        Expression<Func<Issue, bool>> filter,
+        int skip,
+        int limit,
+        IReadOnlyList<SortKey<Issue>> sortKeys)
+    {
+        var predicate = filter.Compile();
+        IEnumerable<Issue> filtered = issues.Where(predicate);
+
+        if (sortKeys is { Count: > 0 })
+        {
+            IOrderedEnumerable<Issue>? ordered = null;
+            foreach (var key in sortKeys)
+            {
+                var selector = key.KeySelector.Compile();
+                ordered = ordered == null
+                    ? (key.Descending ? filtered.OrderByDescending(selector) : filtered.OrderBy(selector))
+                    : (key.Descending ? ordered.ThenByDescending(selector) : ordered.ThenBy(selector));
+            }
+
+            filtered = ordered!;
+        }
+
+        return new PagedResult<Issue>
+        {
+            Items = filtered.Skip(skip).Take(limit).ToList(),
+            Total = issues.Count(predicate)
+        };
     }
 }

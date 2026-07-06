@@ -3,6 +3,7 @@ using FixIt.Services.Gamification;
 using FixIt.ViewModels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OutputCaching;
 
 namespace FixIt.Controllers;
 
@@ -26,6 +27,7 @@ public class LeaderboardsController : ControllerBase
 
     [HttpGet]
     [AllowAnonymous]
+    [OutputCache(PolicyName = "leaderboard-cache")]
     [ProducesResponseType(typeof(ApiResponse<List<LeaderboardEntry>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<ApiResponse<List<LeaderboardEntry>>>> GetLeaderboard(

@@ -25,11 +25,8 @@ public interface IHazardService
     Task<bool> ConfirmHazardAsync(string hazardId, string userId);
     
     Task<bool> ResolveHazardAsync(string hazardId, string userId, string? notes = null);
-    
+
     Task<Dictionary<HazardType, int>> GetHazardBreakdownAsync(string cityId);
-    
-    Task<List<Hazard>> SearchHazardsAsync(string cityId, HazardType? type = null, 
-        HazardSeverity? severity = null, int limit = 100);
 
     /// <summary>
     /// Update hazard fields (partial update)
@@ -199,22 +196,6 @@ public class HazardService : IHazardService
         return hazards
             .GroupBy(h => h.Type)
             .ToDictionary(g => g.Key, g => g.Count());
-    }
-
-    public async Task<List<Hazard>> SearchHazardsAsync(string cityId, HazardType? type = null,
-        HazardSeverity? severity = null, int limit = 100)
-    {
-        var hazards = await _hazardRepo.FindAsync(h =>
-            h.CityId == cityId &&
-            !h.IsDeleted &&
-            !h.IsResolved &&
-            (h.ExpiresAt == null || h.ExpiresAt > DateTime.UtcNow) &&
-            (type == null || h.Type == type) &&
-            (severity == null || h.Severity == severity));
-
-        return hazards.OrderByDescending(h => h.UpdatedAt)
-                     .Take(limit)
-                     .ToList();
     }
 
     private static double CalculateDistance(double lat1, double lon1, double lat2, double lon2)

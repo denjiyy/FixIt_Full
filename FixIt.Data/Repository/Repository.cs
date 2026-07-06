@@ -34,6 +34,23 @@ namespace FixIt.Data.Repository
             return new PagedResult<T> { Items = items, Total = total };
         }
 
+        public async Task<PagedResult<T>> QueryAsync(Expression<Func<T, bool>> filter, int skip, int limit, IReadOnlyList<SortKey<T>> sortKeys)
+        {
+            var find = _collection.Find(filter ?? (_ => true));
+
+            if (sortKeys is { Count: > 0 })
+            {
+                var sort = Builders<T>.Sort.Combine(sortKeys.Select(key => key.Descending
+                    ? Builders<T>.Sort.Descending(key.KeySelector)
+                    : Builders<T>.Sort.Ascending(key.KeySelector)));
+                find = find.Sort(sort);
+            }
+
+            var items = await find.Skip(skip).Limit(limit).ToListAsync();
+            var total = await _collection.CountDocumentsAsync(filter ?? (_ => true));
+            return new PagedResult<T> { Items = items, Total = total };
+        }
+
         public async Task<T> InsertAsync(T entity)
         {
             await _collection.InsertOneAsync(entity);
@@ -55,6 +72,30 @@ namespace FixIt.Data.Repository
         public async Task<long> CountAsync(Expression<Func<T, bool>>? predicate = null)
         {
             return await _collection.CountDocumentsAsync(predicate ?? (_ => true));
+        }
+
+        public async Task<T?> FindOneAndUpdateAsync(
+            Expression<Func<T, bool>> filter,
+            Func<UpdateDefinitionBuilder<T>, UpdateDefinition<T>> updateFactory,
+            bool upsert = false)
+        {
+            var update = updateFactory(Builders<T>.Update);
+            return await _collection.FindOneAndUpdateAsync(
+                filter,
+                update,
+                new FindOneAndUpdateOptions<T>
+                {
+                    IsUpsert = upsert,
+                    ReturnDocument = ReturnDocument.After
+                });
+        }
+
+        public async Task<IReadOnlyList<TField>> DistinctAsync<TField>(
+            Expression<Func<T, TField>> field,
+            Expression<Func<T, bool>> filter)
+        {
+            var values = await _collection.DistinctAsync(field, filter);
+            return await values.ToListAsync();
         }
 
         private static ObjectId ParseObjectId(string id)

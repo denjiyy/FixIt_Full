@@ -284,27 +284,6 @@ public class HazardServiceTests
         Assert.Equal(1, result[HazardType.Accident]);
     }
 
-    [Fact]
-    public async Task SearchHazardsAsync_WithTypeFilter_ReturnsMatchingHazards()
-    {
-        // Arrange
-        var hazards = new List<Hazard>
-        {
-            CreateTestHazard("h1", "city1", HazardType.Pothole),
-            CreateTestHazard("h2", "city1", HazardType.Accident)
-        };
-
-        _hazardRepoMock.Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<Func<Hazard, bool>>>()))
-            .ReturnsAsync((System.Linq.Expressions.Expression<Func<Hazard, bool>> expr) =>
-                hazards.Where(expr.Compile()).ToList());
-
-        // Act
-        var result = await _hazardService.SearchHazardsAsync("city1", HazardType.Pothole);
-
-        // Assert
-        Assert.Single(result);
-        Assert.Equal(HazardType.Pothole, result[0].Type);
-    }
 
     [Fact]
     public async Task SoftDeleteHazardAsync_MarkAsDeleted()

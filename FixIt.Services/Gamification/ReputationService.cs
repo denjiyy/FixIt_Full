@@ -3,6 +3,7 @@ using FixIt.Models.Gamification;
 using FixIt.Models.Users;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
+using MongoDB.Driver;
 
 namespace FixIt.Services.Gamification;
 
@@ -17,7 +18,6 @@ public interface IReputationService
     Task CheckAndAwardAchievementsAsync(string userId);
     Task<List<LeaderboardEntry>> GetLeaderboardAsync(LeaderboardPeriod period, int take = 10);
     Task<LeaderboardEntry?> GetUserLeaderboardRankAsync(string userId, LeaderboardPeriod period);
-    Task<int> GetUserTrustLevelAsync(string userId);
     Task UpdateTrustLevelAsync(string userId);
     Task RegenerateWeeklyLeaderboardAsync();
     Task RegenerateMonthlyLeaderboardAsync();
@@ -49,27 +49,23 @@ public class ReputationService : IReputationService
     }
 
     /// <summary>
-    /// Gets user's reputation or creates a new one if doesn't exist
+    /// Gets user's reputation or creates a new one if doesn't exist.
+    /// Implemented as an atomic upsert: two concurrent callers for the same
+    /// user cannot race into a duplicate-key insert failure.
     /// </summary>
     public async Task<UserReputation> GetOrCreateUserReputationAsync(string userId)
     {
-        var reputation = await _reputationRepository.GetByIdAsync(userId);
-        
-        if (reputation == null)
-        {
-            reputation = new UserReputation
-            {
-                Id = userId,
-                UserId = userId,
-                TotalPoints = 0,
-                TrustLevel = 0
-            };
-            
-            await _reputationRepository.InsertAsync(reputation);
-            _logger.LogInformation("Created reputation record for user {UserId}", userId);
-        }
+        var reputation = await _reputationRepository.FindOneAndUpdateAsync(
+            r => r.Id == userId,
+            update => update
+                .SetOnInsert(r => r.UserId, userId)
+                .SetOnInsert(r => r.TotalPoints, 0)
+                .SetOnInsert(r => r.TrustLevel, 0)
+                .SetOnInsert(r => r.CreatedAt, DateTime.UtcNow)
+                .SetOnInsert(r => r.LastUpdatedAt, DateTime.UtcNow),
+            upsert: true);
 
-        return reputation;
+        return reputation!;
     }
 
     /// <summary>
@@ -81,14 +77,17 @@ public class ReputationService : IReputationService
     }
 
     /// <summary>
-    /// Adds reputation points to a user
+    /// Adds reputation points to a user.
+    ///
+    /// The whole pipeline is built from atomic Mongo updates ($inc / guarded
+    /// $push) rather than read-modify-replace. Two awards landing at the same
+    /// time previously read the same TotalPoints and each wrote back its own
+    /// full document, silently losing one increment (and sometimes freshly
+    /// awarded achievements) — users watched reputation points disappear.
     /// </summary>
     public async Task AddPointsAsync(string userId, int points, string reason, string? issueId = null, string? commentId = null)
     {
-        // Get or create user reputation
-        var reputation = await GetOrCreateUserReputationAsync(userId);
-
-        // Record the transaction
+        // Record the transaction (append-only, so ordering is uncritical)
         var transaction = new ReputationTransaction
         {
             UserId = userId,
@@ -99,43 +98,34 @@ public class ReputationService : IReputationService
         };
         await _transactionRepository.InsertAsync(transaction);
 
-        // Update reputation points
-        reputation.TotalPoints += points;
-        reputation.LastUpdatedAt = DateTime.UtcNow;
+        // Apply the award atomically; the upsert also covers first-ever awards
+        // without a separate racy get-or-create round trip.
+        await _reputationRepository.FindOneAndUpdateAsync(
+            r => r.Id == userId,
+            update =>
+            {
+                var definition = update
+                    .Inc(r => r.TotalPoints, points)
+                    .Set(r => r.LastUpdatedAt, DateTime.UtcNow)
+                    .SetOnInsert(r => r.UserId, userId)
+                    .SetOnInsert(r => r.TrustLevel, 0)
+                    .SetOnInsert(r => r.CreatedAt, DateTime.UtcNow);
 
-        // Update stats based on reason
-        switch (reason)
-        {
-            case "issue_reported":
-                reputation.IssuesReported++;
-                break;
-            case "issue_confirmed":
-                // Points awarded to reporter when issue is confirmed
-                break;
-            case "comment_posted":
-                reputation.CommentsPosted++;
-                break;
-            case "received_upvote":
-                reputation.UpvotesReceived++;
-                break;
-            case "issue_resolved":
-                reputation.IssuesResolved++;
-                break;
-            case "hazard_confirmed":
-                // Points awarded to hazard reporter when confirmed
-                break;
-        }
+                return reason switch
+                {
+                    "issue_reported" => definition.Inc(r => r.IssuesReported, 1),
+                    "comment_posted" => definition.Inc(r => r.CommentsPosted, 1),
+                    "received_upvote" => definition.Inc(r => r.UpvotesReceived, 1),
+                    "issue_resolved" => definition.Inc(r => r.IssuesResolved, 1),
+                    // "issue_confirmed" / "hazard_confirmed" award points only
+                    _ => definition
+                };
+            },
+            upsert: true);
 
-        // Save updated reputation FIRST (with new points)
-        await _reputationRepository.ReplaceAsync(reputation.Id, reputation);
-
-        // THEN update trust level (so it sees the new TotalPoints)
-        await UpdateTrustLevelAsync(userId);
-
-        // Check for new achievements
+        // Grant any achievements the new totals unlock, then sync the trust
+        // level and the denormalized ApplicationUser snapshot.
         await CheckAndAwardAchievementsAsync(userId);
-
-        // FINAL trust level update (achievements may have added more points)
         await UpdateTrustLevelAsync(userId);
 
         _logger.LogInformation(
@@ -207,30 +197,40 @@ public class ReputationService : IReputationService
             achievementsToAdd.Add(CreateAchievement(AchievementType.VerifiedCitizen, "Verified Citizen", "Verified your email address", 5));
         }
 
-        // Add new achievements
-        if (achievementsToAdd.Count > 0)
+        // Grant each achievement with a guarded atomic update: the filter only
+        // matches while the achievement is still absent, so concurrent callers
+        // can't double-award it, and $inc/$push can't clobber points that other
+        // writers add in parallel (unlike the previous whole-document replace).
+        var awardedCount = 0;
+        foreach (var achievement in achievementsToAdd)
         {
-            reputation.Achievements.AddRange(achievementsToAdd);
-            
-            // Add points from achievements
-            foreach (var achievement in achievementsToAdd)
-            {
-                if (achievement.PointsReward > 0)
-                {
-                    reputation.TotalPoints += achievement.PointsReward;
-                }
-            }
+            var awardedType = achievement.Type;
+            var updated = await _reputationRepository.FindOneAndUpdateAsync(
+                r => r.Id == userId && !r.Achievements.Any(a => a.Type == awardedType),
+                update => update
+                    .Push(r => r.Achievements, achievement)
+                    .Inc(r => r.TotalPoints, achievement.PointsReward)
+                    .Set(r => r.LastUpdatedAt, DateTime.UtcNow));
 
-            await _reputationRepository.ReplaceAsync(reputation.Id, reputation);
+            if (updated != null)
+            {
+                awardedCount++;
+            }
+        }
+
+        if (awardedCount > 0)
+        {
             _logger.LogInformation(
                 "Awarded {AchievementCount} new achievements to user {UserId}",
-                achievementsToAdd.Count,
+                awardedCount,
                 userId);
         }
     }
 
     /// <summary>
-    /// Updates user's trust level based on reputation points
+    /// Recomputes the user's trust level from their current points and syncs
+    /// the denormalized snapshot on ApplicationUser (trust level + reputation
+    /// score, which feed JWT claims, login payloads, and public profiles).
     /// </summary>
     public async Task UpdateTrustLevelAsync(string userId)
     {
@@ -247,21 +247,27 @@ public class ReputationService : IReputationService
 
         if (newTrustLevel != reputation.TrustLevel)
         {
-            reputation.TrustLevel = newTrustLevel;
-            await _reputationRepository.ReplaceAsync(reputation.Id, reputation);
-            
-            // Also update ApplicationUser's denormalized trust level
-            var user = await _userManager.FindByIdAsync(userId);
-            if (user != null)
-            {
-                user.TrustLevel = newTrustLevel;
-                await _userManager.UpdateAsync(user);
-            }
+            // $set only the trust level; a whole-document replace here could
+            // undo points a concurrent award just added.
+            await _reputationRepository.FindOneAndUpdateAsync(
+                r => r.Id == userId,
+                update => update.Set(r => r.TrustLevel, newTrustLevel));
 
             _logger.LogInformation(
                 "Updated user {UserId} trust level to {TrustLevel}",
                 userId,
                 newTrustLevel);
+        }
+
+        // Keep the ApplicationUser snapshot in sync. Before this sync existed
+        // the score shown in tokens and profiles stayed frozen at its initial
+        // value — reputation the user earned looked lost.
+        var user = await _userManager.FindByIdAsync(userId);
+        if (user != null && (user.TrustLevel != newTrustLevel || user.ReputationScore != reputation.TotalPoints))
+        {
+            user.TrustLevel = newTrustLevel;
+            user.ReputationScore = reputation.TotalPoints;
+            await _userManager.UpdateAsync(user);
         }
     }
 
@@ -286,15 +292,6 @@ public class ReputationService : IReputationService
         var leaderboard = await _leaderboardRepository.FindAsync(e => e.UserId == userId && e.Period == period);
         
         return leaderboard.FirstOrDefault();
-    }
-
-    /// <summary>
-    /// Gets user's current trust level
-    /// </summary>
-    public async Task<int> GetUserTrustLevelAsync(string userId)
-    {
-        var reputation = await GetUserReputationAsync(userId);
-        return reputation?.TrustLevel ?? 0;
     }
 
     /// <summary>

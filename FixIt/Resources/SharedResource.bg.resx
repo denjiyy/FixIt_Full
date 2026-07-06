@@ -563,6 +563,7 @@
   <data name="BreadcrumbLabel" xml:space="preserve"><value>Навигационна пътека</value></data>
   <data name="CreateTitleValidation" xml:space="preserve"><value>Добавете ясно заглавие с поне 3 знака.</value></data>
   <data name="CreatedAtLabel" xml:space="preserve"><value>Подаден</value></data>
+  <data name="DeleteComment" xml:space="preserve"><value>Изтрий коментара</value></data>
   <data name="DeleteCommentConfirm" xml:space="preserve"><value>Да изтрием ли този коментар?</value></data>
   <data name="DeleteCommentError" xml:space="preserve"><value>Възникна проблем при изтриването на коментара.</value></data>
   <data name="DeleteCommentFailed" xml:space="preserve"><value>Не успяхме да изтрием коментара в момента.</value></data>

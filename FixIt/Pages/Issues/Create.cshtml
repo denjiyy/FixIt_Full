@@ -185,14 +185,14 @@
                     <div class="pickgrid" id="categoryPick" role="group" aria-label="@Localizer["CategoryLabel"]">
                         @foreach (var category in Enum.GetValues<IssueCategory>())
                         {
-                            <button type="button" class="pick" data-value="@category">@category</button>
+                            <button type="button" class="pick" data-value="@category">@FixIt.ViewModels.EnumDisplay.Humanize(category)</button>
                         }
                     </div>
                     <select asp-for="Input.Category" class="report-bound-select" id="issueCategory" tabindex="-1" aria-hidden="true">
                         <option value="">@Localizer["SelectCategoryOption"]</option>
                         @foreach (var category in Enum.GetValues<IssueCategory>())
                         {
-                            <option value="@category">@category</option>
+                            <option value="@category">@FixIt.ViewModels.EnumDisplay.Humanize(category)</option>
                         }
                     </select>
                 </div>

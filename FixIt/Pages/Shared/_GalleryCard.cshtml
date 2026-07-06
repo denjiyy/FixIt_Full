@@ -23,7 +23,7 @@
     };
     var reporter = Model.IsAnonymous
         ? Localizer["AnonymousReporter"].Value
-        : (string.IsNullOrWhiteSpace(Model.Reporter?.DisplayName) ? Localizer["CommunityMember"].Value : Model.Reporter!.DisplayName);
+        : FixIt.ViewModels.ReporterDisplay.Clean(Model.Reporter?.DisplayName, Localizer["CommunityMember"].Value);
     var initial = Model.IsAnonymous
         ? "?"
         : (reporter.Trim().Length > 0 ? reporter.Trim()[0].ToString().ToUpperInvariant() : "?");

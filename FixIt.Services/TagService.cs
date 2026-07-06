@@ -19,15 +19,19 @@ public class TagService : ITagService
         if (limit < 1) limit = 20;
         if (limit > 100) limit = 100; // Max limit
 
-        // Get all tags and sort by usage (necessary evil with current MongoDB setup)
-        // In production, you'd want a database index on UsageCount and limit in MongoDB query
-        var allTags = await _tagRepo.FindAsync(t => t.IsApproved);
-        
-        return allTags
-            .OrderByDescending(t => t.UsageCount)
-            .ThenByDescending(t => t.CreatedAt)
-            .Take(limit)
-            .ToList();
+        // Sort + limit run in MongoDB (backed by the IsApproved/UsageCount
+        // index); previously every approved tag was loaded and sorted here.
+        var result = await _tagRepo.QueryAsync(
+            t => t.IsApproved,
+            0,
+            limit,
+            new[]
+            {
+                new SortKey<Tag>(t => t.UsageCount, Descending: true),
+                new SortKey<Tag>(t => t.CreatedAt, Descending: true)
+            });
+
+        return result.Items.ToList();
     }
 
     public async Task<IEnumerable<Tag>> AutocompleteTagsAsync(string prefix, int limit = 10)
@@ -120,9 +124,13 @@ public class TagService : ITagService
         if (pageSize > 100) pageSize = 100;
 
         var skip = (page - 1) * pageSize;
-        var result = await _tagRepo.QueryAsync(t => t.IsApproved, skip, pageSize);
+        var result = await _tagRepo.QueryAsync(
+            t => t.IsApproved,
+            skip,
+            pageSize,
+            new[] { new SortKey<Tag>(t => t.CreatedAt, Descending: true) });
 
-        return result.Items.OrderByDescending(t => t.CreatedAt);
+        return result.Items;
     }
 
     public Task<long> CountAllTagsAsync() => _tagRepo.CountAsync(t => t.IsApproved);

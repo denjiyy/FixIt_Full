@@ -13,10 +13,8 @@
     };
 
     var reporterName = Model.IsAnonymous
-        ? Localizer["AnonymousReporter"]
-        : string.IsNullOrWhiteSpace(Model.Reporter?.DisplayName)
-            ? Localizer["CommunityMember"]
-            : Model.Reporter.DisplayName;
+        ? Localizer["AnonymousReporter"].Value
+        : FixIt.ViewModels.ReporterDisplay.Clean(Model.Reporter?.DisplayName, Localizer["CommunityMember"].Value);
 
     var score = Model.Upvotes - Model.Downvotes;
     var lastActivityLabel = Model.LastActivityAt > Model.CreatedAt

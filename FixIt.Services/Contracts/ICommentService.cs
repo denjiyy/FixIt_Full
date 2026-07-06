@@ -18,9 +18,17 @@ public interface ICommentService
 
     Task<List<Comment>> GetCommentsForIssueAsync(string issueId);
 
+    /// <summary>
+    /// Fetches a single non-deleted comment, verifying it belongs to the given
+    /// issue. Returns null when missing, deleted, or attached to another issue.
+    /// </summary>
+    Task<Comment?> GetCommentAsync(string issueId, string commentId);
+
     Task DeleteCommentAsync(string issueId, string commentId);
 
-    Task LikeCommentAsync(string issueId, string commentId, string userId);
+    /// <summary>Likes the comment and returns it with updated reaction sets.</summary>
+    Task<Comment> LikeCommentAsync(string issueId, string commentId, string userId);
 
-    Task DislikeCommentAsync(string issueId, string commentId, string userId);
+    /// <summary>Dislikes the comment and returns it with updated reaction sets.</summary>
+    Task<Comment> DislikeCommentAsync(string issueId, string commentId, string userId);
 }

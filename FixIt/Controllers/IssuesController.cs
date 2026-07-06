@@ -66,22 +66,14 @@ public class IssuesController : ControllerBase
                 return Unauthorized(ApiResponse<object>.CreateError(HttpErrorMessages.UserIdentityNotFound));
             }
 
-            // Parse tags from request
+            // Tags arrive as a comma-separated list
             IEnumerable<string>? tagNames = null;
             if (!string.IsNullOrEmpty(request.TagsJson))
             {
-                try
-                {
-                    // Try to parse as comma-separated list
-                    tagNames = request.TagsJson.Split(',')
-                        .Select(t => t.Trim())
-                        .Where(t => !string.IsNullOrEmpty(t))
-                        .ToList();
-                }
-                catch
-                {
-                    _logger.LogWarning("Failed to parse tags from request: {TagsJson}", request.TagsJson);
-                }
+                tagNames = request.TagsJson.Split(',')
+                    .Select(t => t.Trim())
+                    .Where(t => !string.IsNullOrEmpty(t))
+                    .ToList();
             }
 
             // Anonymity is governed solely by the user's account privacy setting,
@@ -94,10 +86,16 @@ public class IssuesController : ControllerBase
 
             bool isAnonymous = user.AnonymousReportingEnabled;
 
+            // Prefer the account's display name; the Name claim is the
+            // username, which for email-registered accounts IS the email and
+            // must not become the public reporter label.
             var reporter = new UserSummary
             {
                 Id = userId,
-                DisplayName = User.FindFirstValue(ClaimTypes.Name) ?? "Anonymous",
+                DisplayName = ReporterDisplay.Clean(
+                    string.IsNullOrWhiteSpace(user.DisplayName)
+                        ? User.FindFirstValue(ClaimTypes.Name)
+                        : user.DisplayName),
                 AvatarUrl = null
             };
 
@@ -813,52 +811,6 @@ public class IssuesController : ControllerBase
     }
 
     /// <summary>
-    /// Get issues by city
-    /// </summary>
-    /// <param name="cityId">The city ID</param>
-    /// <param name="page">Page number (default: 1)</param>
-    /// <param name="pageSize">Items per page (default: 20, max: 100)</param>
-    /// <returns>Paginated list of issues for the city</returns>
-    [HttpGet("by-city/{cityId}")]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<ApiResponse<object>>> GetIssuesByCity(
-        string cityId,
-        [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 20)
-    {
-        try
-        {
-            // Validate parameters
-            if (page < 1) page = 1;
-            if (pageSize < 1) pageSize = 1;
-            if (pageSize > 100) pageSize = 100;
-
-            var issues = await _issueService.GetIssuesByCityAsync(cityId);
-            var total = await _issueService.GetIssueCountByCityAsync(cityId);
-
-            var response = new
-            {
-                issues = issues,
-                pagination = new
-                {
-                    currentPage = page,
-                    pageSize = pageSize,
-                    totalItems = total,
-                    totalPages = (int)Math.Ceiling((double)total / pageSize)
-                }
-            };
-
-            return Ok(ApiResponse<object>.CreateSuccess(response, "Issues retrieved successfully"));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error getting issues for city {CityId}", cityId);
-            return BadRequest(ApiResponse<object>.CreateError("Failed to retrieve issues"));
-        }
-    }
-
-    /// <summary>
     /// Get AI analysis for an issue (used by frontend polling)
     /// </summary>
     /// <param name="id">Issue ID</param>
@@ -927,7 +879,7 @@ public class IssuesController : ControllerBase
             );
 
             _logger.LogInformation(
-                request.IsAnonymous
+                isAnonymous
                     ? "Anonymous comment added to issue {IssueId}"
                     : "Comment added to issue {IssueId} by user {UserId}",
                 issueId, userId);
@@ -1011,8 +963,7 @@ public class IssuesController : ControllerBase
                 return Unauthorized(ApiResponse<object>.CreateError("User identity not found"));
             }
 
-            var comments = await _commentService.GetCommentsForIssueAsync(issueId);
-            var comment = comments?.FirstOrDefault(c => c.Id == commentId);
+            var comment = await _commentService.GetCommentAsync(issueId, commentId);
             if (comment == null)
             {
                 return NotFound(ApiResponse<object>.CreateError("Comment not found"));
@@ -1080,24 +1031,19 @@ public class IssuesController : ControllerBase
                 return Unauthorized(ApiResponse<object>.CreateError("User identity not found"));
             }
 
-            var comments = await _commentService.GetCommentsForIssueAsync(issueId);
-            var comment = comments?.FirstOrDefault(c => c.Id == commentId);
+            var comment = await _commentService.GetCommentAsync(issueId, commentId);
             if (comment == null)
             {
                 return NotFound(ApiResponse<object>.CreateError("Comment not found"));
             }
 
-            await _commentService.LikeCommentAsync(issueId, commentId, userId);
-
-            // Fetch updated comment
-            var updatedComments = await _commentService.GetCommentsForIssueAsync(issueId);
-            var updatedComment = updatedComments?.FirstOrDefault(c => c.Id == commentId);
+            var updatedComment = await _commentService.LikeCommentAsync(issueId, commentId, userId);
 
             return Ok(ApiResponse<CommentLikeResponse>.CreateSuccess(
                 new CommentLikeResponse
                 {
-                    LikeCount = updatedComment?.LikedBy?.Count ?? 0,
-                    DislikeCount = updatedComment?.DislikedBy?.Count ?? 0
+                    LikeCount = updatedComment.LikedBy?.Count ?? 0,
+                    DislikeCount = updatedComment.DislikedBy?.Count ?? 0
                 },
                 "Comment liked successfully"
             ));
@@ -1135,24 +1081,19 @@ public class IssuesController : ControllerBase
                 return Unauthorized(ApiResponse<object>.CreateError("User identity not found"));
             }
 
-            var comments = await _commentService.GetCommentsForIssueAsync(issueId);
-            var comment = comments?.FirstOrDefault(c => c.Id == commentId);
+            var comment = await _commentService.GetCommentAsync(issueId, commentId);
             if (comment == null)
             {
                 return NotFound(ApiResponse<object>.CreateError("Comment not found"));
             }
 
-            await _commentService.DislikeCommentAsync(issueId, commentId, userId);
-
-            // Fetch updated comment
-            var updatedComments = await _commentService.GetCommentsForIssueAsync(issueId);
-            var updatedComment = updatedComments?.FirstOrDefault(c => c.Id == commentId);
+            var updatedComment = await _commentService.DislikeCommentAsync(issueId, commentId, userId);
 
             return Ok(ApiResponse<CommentLikeResponse>.CreateSuccess(
                 new CommentLikeResponse
                 {
-                    LikeCount = updatedComment?.LikedBy?.Count ?? 0,
-                    DislikeCount = updatedComment?.DislikedBy?.Count ?? 0
+                    LikeCount = updatedComment.LikedBy?.Count ?? 0,
+                    DislikeCount = updatedComment.DislikedBy?.Count ?? 0
                 },
                 "Comment disliked successfully"
             ));
